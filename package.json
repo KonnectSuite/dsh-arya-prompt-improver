@@ -45,9 +45,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test \"test/*.test.mjs\"",
+    "test": "node --test",
     "check": "node --check index.js && node --check client.js && node --check prompt.js",
-    "prepack": "node --check index.js && node --check client.js && node --check prompt.js && node --test \"test/*.test.mjs\""
+    "prepack": "node --check index.js && node --check client.js && node --check prompt.js && node --test"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
