@@ -1,0 +1,199 @@
+# Prompt Improver
+
+A [DeepSeek Harness](https://github.com/deepseek-ai) (DSH / AryaCode) plugin that adds one button to the
+chat composer: it takes the rough draft in the box, hands it to your configured model, and replaces it
+with a clearer, more detailed prompt — without leaving the chat box, and with one-click undo.
+
+You type:
+
+```text
+fix the csv export, its slow and sometimes drops rows
+```
+
+You press **Improve prompt** and the draft becomes:
+
+```text
+Fix the CSV export: it's slow and sometimes drops rows. Find the export code path first (assuming it's
+the main CSV export, not an ad-hoc script), then work out why rows go missing and where the time goes
+before changing anything — keep the existing output format and column order intact.
+
+Done means a large export contains every row and runs noticeably faster. If the target speed or the size
+of a typical export isn't clear from the code, report what you find and ask me before picking a threshold.
+```
+
+Nothing is sent. The rewrite is an edit to the draft: you still press send yourself.
+
+---
+
+## Why
+
+Most bad prompts fail in the same way: the goal is implied, the constraints are missing, and there is no
+definition of done. That is exactly the information a model can supply from your one-line draft — and
+exactly what is tedious to write by hand every time. This plugin does that one job, in place, reversibly.
+
+## Features
+
+| Feature | Behaviour |
+| --- | --- |
+| **Improve** | Rewrites the draft in place; caret lands at the end; the draft is a single undoable edit in the plugin's own undo slot. |
+| **Enabled only when useful** | Disabled on an empty draft, on whitespace, on a bare `/command`, and on drafts containing `@` reference chips (a full-draft write would erase them). |
+| **Undo** | Restores the exact text you had. Only offered while the draft still equals the rewritten text, so it can never discard fresh typing. |
+| **Cancel** | Clicking while it thinks aborts the request; the button returns to idle. |
+| **Nothing to improve** | When the model says the draft is already clear, the draft is left alone and a 2 s "Already clear" chip explains why. |
+| **Concurrent typing** | If you edit while the request is in flight, the rewrite is dropped and a "Draft changed" chip appears instead of overwriting you. |
+| **Failure is visible** | The button turns red and the reason (no model, timeout, provider error, draft too long) is in its tooltip. |
+| **Slash commands survive** | A leading `/plan`, `/goal`, … stays first; only the body is rewritten. |
+| **Keyboard** | `Ctrl+Alt+Enter` (`` Cmd+Alt+Enter `` on macOS) runs the same action from inside the composer. |
+
+The rewrite keeps your goal, scope, language and identifiers; it is allowed to state an assumption
+explicitly, but not to invent files, APIs or requirements. Output is capped at 1.5× the input length and
+4000 characters.
+
+## Install
+
+The plugin ships as a DSH bundle: a Host half (registers one HTTP route) and a Client half (renders the
+button). Install it into a DSH profile with the Plugin Manager, the same way any other bundle is
+installed — a git spec is enough, so no registry account is involved:
+
+- **From GitHub** — `github:KonnectSuite/dsh-arya-prompt-improver`, or pin a release with
+  `github:KonnectSuite/dsh-arya-prompt-improver#v1.0.0`. The full repository URL works too.
+- **From a local checkout** — install the absolute directory containing `package.json`.
+- **From npm, if it has been published** — `@aryacode/dsh-arya-prompt-improver@1.0.0`.
+
+A git install is a normal `pnpm` dependency of the profile: it needs `git` on the machine and access to
+GitHub, and the same spec can be written into the profile manifest by hand.
+
+In an AryaCode / DSH session, ask the agent to install it, or use the Plugin Manager surface directly.
+After install, confirm the row is active:
+
+```text
+# the profile lists the row as enabled and active
+include:prompt-improver  @aryacode/dsh-arya-prompt-improver  active
+```
+
+A page refresh is not required: the client half loads over the harness' client module loader. If you are
+on a build without hot reload, restart the app once.
+
+### Requirements
+
+- A DSH build whose conversation UI exposes the `conversation.input.right` slot (any current AryaCode /
+  DeepSeek Harness release).
+- A model configured in the composer. The rewrite uses the model selected for that conversation and
+  falls back to the profile's default model selection.
+- Node.js ≥ 20 on the Host side (the plugin itself has **zero runtime dependencies**).
+
+## Usage
+
+1. Type or paste a draft into the composer.
+2. Press the sparkle button in the composer toolbar (or `Ctrl+Alt+Enter`).
+3. The draft is replaced. If you liked the previous version, press the undo arrow that appears beside
+   the button.
+
+The plugin never sends a message, never edits a sent message, and never writes to session history. The
+only state it keeps is an in-memory `{before, after}` pair per open session, for undo.
+
+**Privacy:** pressing the button sends the draft text to the LLM provider configured for that
+conversation, under that provider's own terms. Nothing else is transmitted, and nothing is persisted by
+the plugin.
+
+## Configuration
+
+All defaults live in `index.js` (`DEFAULTS`) and can be overridden per profile by putting a `config`
+block on the plugin's row in the profile's `cordis.patch.yml`:
+
+```yaml
+- id: prompt-improver
+  name: "@aryacode/dsh-arya-prompt-improver"
+  config:
+    timeoutMs: 60000
+    extraInstructions: Prefer British spelling.
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `maxInputChars` | `20000` | Longest accepted draft (HTTP 413 beyond it). |
+| `maxTokens` | `1600` | Completion budget for the rewrite. |
+| `temperature` | `0.2` | Sampling temperature; low by design, this is an editing task. |
+| `timeoutMs` | `60000` | Request deadline (HTTP 504 beyond it). |
+| `extraInstructions` | `""` | House-style line appended to the rewrite instructions, e.g. tone, spelling, or a required output shape. |
+
+Values are clamped to sane ranges on load, so a typo cannot disable the timeout.
+
+## How it works
+
+```text
+composer draft ──► Client half (client.js) ──POST /api/prompt-improver.rewrite──► Host half (index.js)
+      ▲                                                                                  │
+      └──────────────────────── draft replaced, undo recorded ◄──── rewritten text ◄── ctx.llm
+```
+
+- **Host half** (`index.js`) registers `POST /api/prompt-improver.rewrite` through
+  `ctx.connection.fetch`. The route is authenticated by the same browser session as the page, so no
+  separate token is needed. It builds the instruction with `prompt.js`, calls `ctx.llm.prepareCall` /
+  `stream` with the model selection sent by the composer, and returns
+  `{ ok: true, text, unchanged }`.
+- **Client half** (`client.js`) registers a button into `conversation.input.right` and talks to that
+  route with `fetch`. It is loaded through the harness' module loader, not bundled with the app.
+- **Why an HTTP route and not the Typert Remote bridge:** a hand-authored bundle cannot generate a
+  Typert Remote namespace (that requires the deployment's compiler), but `ctx.connection.fetch.register`
+  is a stable, documented Host surface for exactly this case.
+- **`prompt.js`** is pure and dependency-free: it splits a leading slash command, assembles the final
+  draft, cleans the model's output (fences, stray quotes, "here is your prompt:" openers), and decides
+  whether the result is effectively unchanged. All 18 unit tests target this file and the route handler.
+
+Status codes returned by the route: `400` malformed or empty draft, `405` non-POST, `409` no model
+selected, `413` draft too long, `502` provider failure, `503` no LLM service, `504` timeout.
+
+## Development
+
+```bash
+npm run check   # syntax-check the three modules
+npm test        # 18 unit tests (node:test, no dependencies)
+npm pack --dry-run   # inspect exactly what would be published
+```
+
+There is no build step and no bundler: the files in this repository are the files that ship.
+
+To iterate against a live harness, install the checkout into a profile (see *Install*) and add a second
+copy of the row pointing at the workspace directory; the Host half reloads with the plugin row, and the
+Client half reloads through the client module loader.
+
+Layout:
+
+```text
+index.js           Host half: route, model call, settings
+prompt.js          Pure drafting/cleaning logic (unit-tested)
+client.js          Client half: the button, undo, shortcut, styles
+cordis.patch.yml   The bundle row installed into a profile
+locale/*.json      Display metadata (title, description) for the plugin list
+icon.svg           Display icon
+LICENSE            MIT license text
+test/*.test.mjs    node:test suites
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules that matter here (no new dependencies, keep
+`prompt.js` pure, client factories side-effect free).
+
+## Distribution
+
+There is no publish step: installs come straight from git. The Plugin Manager turns
+`github:KonnectSuite/dsh-arya-prompt-improver` into a `pnpm` install of that repository, so all a release
+needs is a tag.
+
+1. Edit `CHANGELOG.md`, then bump the version: `npm version patch` (or `minor` / `major`), which also
+   creates the `v*` tag.
+2. `git push --follow-tags` — people pin that tag with `#v1.0.0`.
+
+`package.json` is still a complete npm manifest, so publishing to the `@aryacode` scope later needs only
+a token and `npm publish`; `prepack` re-runs the checks and `files` decides what ships. Nothing in the
+install path depends on it.
+
+## Versioning
+
+[SemVer](https://semver.org/). The public contract is: the bundle row id (`prompt-improver`), the
+`dsh` manifest fields in `package.json`, the config keys in the table above, and the UI affordances
+described here. Internal file names may change in a minor release.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Copyright © 2026 KonnectSuite.

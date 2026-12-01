@@ -1,0 +1,60 @@
+{
+  "name": "@aryacode/dsh-arya-prompt-improver",
+  "version": "1.0.0",
+  "description": "DeepSeek Harness composer button that rewrites your draft into a clearer, more detailed prompt before you send it, with one-click undo.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "prompt.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "CHANGELOG.md"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "prompt",
+    "prompt-engineering",
+    "composer",
+    "ui-plugin"
+  ],
+  "author": "KonnectSuite",
+  "license": "MIT",
+  "homepage": "https://github.com/KonnectSuite/dsh-arya-prompt-improver#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KonnectSuite/dsh-arya-prompt-improver.git"
+  },
+  "bugs": {
+    "url": "https://github.com/KonnectSuite/dsh-arya-prompt-improver/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "check": "node --check index.js && node --check client.js && node --check prompt.js",
+    "prepack": "node --check index.js && node --check client.js && node --check prompt.js && node --test \"test/*.test.mjs\""
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}
