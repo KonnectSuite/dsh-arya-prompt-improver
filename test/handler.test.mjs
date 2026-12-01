@@ -123,7 +123,16 @@ test('surfaces a model failure and a timeout', async () => {
     }),
     getSelection: () => ({ provider: 'p', model: 'm' }),
   })
-  const timedOut = await hanging(post({ text: 'hi' }))
+  const timedOut = await (async () => {
+    // AbortSignal.timeout() uses an unref'd timer, so on Node 20/22 nothing else keeps the
+    // event loop alive while the handler waits for its budget to expire.
+    const keepAlive = setTimeout(() => {}, 2000)
+    try {
+      return await hanging(post({ text: 'hi' }))
+    } finally {
+      clearTimeout(keepAlive)
+    }
+  })()
   assert.equal(timedOut.status, 504)
 })
 
