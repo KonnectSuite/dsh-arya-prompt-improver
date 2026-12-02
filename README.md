@@ -116,7 +116,7 @@ below, each with a description of what turning it does. Values are validated on 
 number is refused rather than stored — and every field is *volatile*, so moving a knob applies to the
 next rewrite without restarting the app or remounting the route.
 
-![The Configure page showing Maximum draft length, Maximum output tokens, Temperature and Request timeout, each with its current value and a sentence of guidance beneath it.](docs/assets/configure-page.png)
+![The Configure page with Model set to Static and one model pinned, followed by Maximum draft length, Maximum output tokens, Temperature and Request timeout — each with its current value and a sentence of guidance beneath it.](docs/assets/configure-page.png)
 
 **Model** is the one control with two keys behind it. Auto follows whatever the chat composer has
 selected; Static pins one model for every rewrite, and the picker lists exactly what this profile can
@@ -124,14 +124,11 @@ route to — the plugin asks the Host for its providers and models rather than k
 A pinned provider that is later uninstalled fails the rewrite with a message naming it instead of an
 opaque adapter error.
 
-> **Placeholder — screenshot pending.** `docs/assets/model-picker.png`: the same page with *Model* set to
-> **Static** and the picker open, showing providers grouped and one model selected. It needs a running
-> Host whose half serves `/api/prompt-improver.models` — relaunch the app after installing 1.0.1, or the
-> control renders but lists nothing. Replace this block with:
->
-> ```markdown
-> ![Model set to Static with the picker open, listing the providers installed in this profile.](docs/assets/model-picker.png)
-> ```
+![Model set to Static with the picker open, listing every provider installed in this profile, each group headed by its display name.](docs/assets/model-picker.png)
+
+A provider that answers but lists nothing still appears, with nothing under it — so an empty group tells
+you the endpoint is reachable rather than absent. A model that was pinned and is no longer offered keeps
+its own row marked as such instead of being silently reset.
 
 Defaults and bounds live in `config.js` (`DEFAULTS`, `BOUNDS`), and both the schema and the runtime
 clamp read that one table, so the form and the code cannot drift apart.
