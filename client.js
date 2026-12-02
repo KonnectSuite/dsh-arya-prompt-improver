@@ -5,6 +5,11 @@
  * the Host route, writes the rewritten prompt back into the draft, and keeps a
  * one-click undo for that rewrite. Everything the composer needs comes from the
  * slot's standard props; nothing here imports a Harness Client package.
+ *
+ * The face also claims the row's seat in `plugins.row.config`, which is what
+ * gives the plugin's row on the Plugins page a Configure control. Registering
+ * there is required: the Host validates and stores the values against the schema
+ * in `config.js` and hands them to this page, but it draws no form of its own.
  */
 
 window.__ModuleLoader__.load({
@@ -369,6 +374,237 @@ window.__ModuleLoader__.load({
         }, busy ? spinnerIcon() : sparkleIcon(18)))
     }
 
+    /** Row id as the bundle patch declares it. The Host's own form lookup keys on this alone. */
+    const ROW_ID = 'prompt-improver'
+    /** Seat key for the row's Configure control: `<package name>#<row id>`. */
+    const ROW_KEY = '@aryacode/dsh-arya-prompt-improver#prompt-improver'
+
+    /**
+     * One entry per setting, in the order the page draws them. The bounds and
+     * wording here are for the controls; `config.js` owns the values the Host
+     * validates and clamps with, and `test/config.test.mjs` fails if the two
+     * disagree, so a knob cannot quietly drift out of its declared range.
+     */
+    const KNOBS = [
+      {
+        key: 'maxInputChars',
+        label: 'Maximum draft length',
+        type: 'number',
+        min: 1,
+        max: 200000,
+        step: 1,
+        hint: 'Longest draft the button will accept, in characters. Raising it lets you improve a pasted document but costs input tokens; lowering it turns the button off for anything longer than a short request.',
+      },
+      {
+        key: 'maxTokens',
+        label: 'Maximum output tokens',
+        type: 'number',
+        min: 64,
+        max: 16000,
+        step: 1,
+        hint: 'Cap on the rewrite the model may produce, in output tokens. A detailed rewrite of a long draft needs headroom; a low cap can cut the improvement off mid-sentence.',
+      },
+      {
+        key: 'temperature',
+        label: 'Temperature',
+        type: 'number',
+        min: 0,
+        max: 2,
+        step: 0.05,
+        hint: 'How far the rewrite may depart from your wording. Near 0 keeps your vocabulary and structure and is the safest setting; higher values rephrase more freely and are less predictable.',
+      },
+      {
+        key: 'timeoutMs',
+        label: 'Request timeout',
+        type: 'number',
+        min: 1000,
+        max: 600000,
+        step: 1000,
+        hint: 'How long to wait for the model before giving up, in milliseconds. Raise it for slow or reasoning-heavy models; lower it to fail fast when a provider is unresponsive.',
+      },
+      {
+        key: 'extraInstructions',
+        label: 'Extra instructions',
+        type: 'text',
+        max: 4000,
+        hint: 'Style rules added to the system prompt, such as house terminology, a preferred answer shape, or wording to avoid. Left empty, only the built-in rules apply. Kept to 4,000 characters.',
+      },
+    ]
+
+    /** Styles for the Configure page, rendered inside it so unmounting removes them. Tokens only. */
+    const CONFIG_CSS = [
+      '.pi-cfg{display:grid;gap:14px;max-width:640px;}',
+      '.pi-cfg-field{display:grid;gap:4px;}',
+      '.pi-cfg-label{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);}',
+      '.pi-cfg-input{font:inherit;font-size:12px;padding:5px 8px;border-radius:6px;max-width:240px;',
+      'border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);}',
+      '.pi-cfg-textarea{font:inherit;font-size:12px;padding:5px 8px;border-radius:6px;min-height:76px;width:100%;',
+      'box-sizing:border-box;resize:vertical;',
+      'border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);}',
+      '.pi-cfg-input:focus-visible,.pi-cfg-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px;}',
+      '.pi-cfg-input:disabled,.pi-cfg-textarea:disabled{opacity:0.6;cursor:default;}',
+      '.pi-cfg-hint{font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);}',
+      '.pi-cfg-note{font-size:12px;line-height:1.45;margin:0;color:var(--dsw-alias-label-secondary);}',
+      '.pi-cfg-note[data-tone="success"]{color:var(--dsw-alias-state-success-primary);}',
+      '.pi-cfg-note[data-tone="error"]{color:var(--dsw-alias-state-error-primary);}',
+      '.pi-cfg-save{justify-self:start;font:inherit;font-size:12px;font-weight:600;padding:6px 14px;border-radius:6px;border:0;',
+      'cursor:pointer;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);}',
+      '.pi-cfg-save:disabled{background:var(--dsw-alias-state-idle-primary);opacity:0.6;cursor:default;}',
+    ].join('')
+
+    /**
+     * Treat an absent knob and an empty field as the same "nothing entered", so a
+     * row that has never been saved is not marked dirty.
+     * @param {unknown} value - the knob's value.
+     * @returns {string | number} something comparable and renderable in a field.
+     */
+    function field(value) {
+      return value === undefined || value === null ? '' : value
+    }
+
+    /**
+     * The one line the plugin list shows for this row's configuration.
+     * @param {unknown} state - the Host's form state.
+     * @returns {string} the summary.
+     */
+    function summaryText(state) {
+      const value = state === undefined || state === null ? undefined : state.value
+      if (value === undefined || value === null) return 'Settings'
+      return `temperature ${field(value.temperature)} \u00b7 max ${field(value.maxTokens)} tokens \u00b7 timeout ${field(value.timeoutMs)} ms`
+    }
+
+    /**
+     * The row's Configure page, and the summary drawn beside its row.
+     * @param props - `view` ('summary' or 'page'), the Host-owned `form`, and our lazy `configForms`.
+     * @returns {import('react').ReactElement} the summary line or the form.
+     */
+    function ConfigPage(props) {
+      const { view, form } = props
+
+      // Resolved lazily: the Plugins page's own client half may load after this face.
+      const configForms = typeof props.configForms === 'function' ? props.configForms() : props.configForms
+      const live = configForms === undefined ? undefined : configForms.get(ROW_ID)
+      const subscribe = React.useCallback(
+        (listener) => (live === undefined ? () => {} : live.subscribe(listener)),
+        [live],
+      )
+      const snapshot = React.useCallback(
+        () => (live === undefined ? form?.state : live.getSnapshot()),
+        [live, form],
+      )
+      const state = React.useSyncExternalStore(subscribe, snapshot)
+      const [draft, setDraft] = React.useState(null)
+      const [saving, setSaving] = React.useState(false)
+      const [notice, setNotice] = React.useState('')
+
+      if (view === 'summary') return h('span', null, summaryText(state))
+
+      if (state === undefined) {
+        return h('p', { className: 'pi-cfg-note' }, 'This row does not expose its configuration to the Plugins page.')
+      }
+      const value = state.value
+      if (value === undefined) {
+        return h('p', { className: 'pi-cfg-note' }, state.status === 'unavailable'
+          ? 'This row has no configuration to change.'
+          : 'Loading configuration\u2026')
+      }
+
+      const current = draft === null ? value : draft
+      const writable = state.writable === true
+      const dirty = KNOBS.some((knob) => field(current[knob.key]) !== field(value[knob.key]))
+
+      /**
+       * Validate every field, then write them as one change against the revision
+       * the page read, so a concurrent edit elsewhere is refused rather than lost.
+       * @returns {Promise<void>} resolves when the attempt settles.
+       */
+      async function save() {
+        if (saving || !dirty) return
+        const ops = []
+        for (const knob of KNOBS) {
+          const entered = field(current[knob.key])
+          if (knob.type === 'number') {
+            const parsed = Number(entered)
+            if (entered === '' || !Number.isFinite(parsed)) {
+              setNotice(`Enter a number for ${knob.label}.`)
+              return
+            }
+            ops.push({ op: 'set', path: [knob.key], value: parsed })
+          } else {
+            ops.push({ op: 'set', path: [knob.key], value: typeof entered === 'string' ? entered : '' })
+          }
+        }
+        setSaving(true)
+        setNotice('')
+        try {
+          const owner = live === undefined ? form : live
+          const accepted = await owner.mutate(ops, state.revision)
+          if (accepted) {
+            setDraft(null)
+            setNotice('Saved. The next rewrite uses the new values \u2014 no restart.')
+          } else {
+            setNotice('The Host refused the change.')
+          }
+        } catch (failure) {
+          setNotice(failure instanceof Error && failure.message !== '' ? failure.message : String(failure))
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      return h('div', { className: 'pi-cfg' },
+        h('style', { key: 'style' }, CONFIG_CSS),
+        h('p', { className: 'pi-cfg-note' },
+          'Every value is validated on save and clamped on read, and applies to the next rewrite without restarting the plugin.'),
+        ...KNOBS.map((knob) => h('div', { key: knob.key, className: 'pi-cfg-field' },
+          h('label', { className: 'pi-cfg-label', htmlFor: `pi-cfg-${knob.key}` }, knob.label),
+          knob.type === 'number'
+            ? h('input', {
+              id: `pi-cfg-${knob.key}`,
+              className: 'pi-cfg-input',
+              type: 'number',
+              min: knob.min,
+              max: knob.max,
+              step: knob.step,
+              value: field(current[knob.key]),
+              disabled: !writable || saving,
+              onChange: (event) => {
+                const raw = event.target.value
+                setDraft({ ...current, [knob.key]: raw === '' ? '' : Number(raw) })
+                setNotice('')
+              },
+            })
+            : h('textarea', {
+              id: `pi-cfg-${knob.key}`,
+              className: 'pi-cfg-textarea',
+              rows: 4,
+              value: field(current[knob.key]),
+              disabled: !writable || saving,
+              onChange: (event) => {
+                setDraft({ ...current, [knob.key]: event.target.value })
+                setNotice('')
+              },
+            }),
+          h('span', { className: 'pi-cfg-hint' }, knob.hint))),
+        notice === ''
+          ? null
+          : h('p', {
+            key: 'notice',
+            className: 'pi-cfg-note',
+            'data-tone': notice.startsWith('Saved') ? 'success' : 'error',
+            'aria-live': 'polite',
+          }, notice),
+        h('button', {
+          key: 'save',
+          type: 'button',
+          className: 'pi-cfg-save',
+          disabled: !writable || saving || !dirty,
+          onClick: () => {
+            void save()
+          },
+        }, saving ? 'Saving\u2026' : 'Save settings'))
+    }
+
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
@@ -388,6 +624,24 @@ window.__ModuleLoader__.load({
           window.addEventListener('keydown', onKeyDown, true)
           return () => window.removeEventListener('keydown', onKeyDown, true)
         })
+
+        // The row's Configure control. This registration is what gives the row a
+        // page at all: the seat key is `<package>#<row>` while the Host's own form
+        // lookup keys on the row id alone. A Shell without the form service still
+        // loads the face — the page then says so plainly instead of erroring.
+        const configForms = () => {
+          try {
+            return ctx.get('configForms')
+          } catch {
+            return undefined
+          }
+        }
+
+        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+          name: 'plugins.row.config',
+          key: ROW_KEY,
+          inject: () => ({ configForms }),
+        }, ConfigPage))
 
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
           name: 'conversation.input.right',

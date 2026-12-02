@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { BOUNDS, Config, DEFAULTS, MAX_EXTRA_INSTRUCTIONS, normalizeSettings } from '../config.js'
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const CLIENT = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+const MANIFEST = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 /** Run the schema the way the Host does, through the Standard Schema contract. */
 function validate(value) {
@@ -117,4 +124,25 @@ test('extra instructions are trimmed and capped, whatever the row holds', () => 
   const long = 'x'.repeat(MAX_EXTRA_INSTRUCTIONS + 500)
   assert.equal(normalizeSettings({ extraInstructions: long }).extraInstructions.length, MAX_EXTRA_INSTRUCTIONS)
   assert.equal(normalizeSettings({ extraInstructions: 42 }).extraInstructions, '')
+})
+
+test('the browser half claims this package row\'s Configure seat', () => {
+  // The seat key is `<package name>#<row id>`; if either half of it changes, the
+  // control silently disappears from the Plugins page rather than failing loudly.
+  const seat = `${MANIFEST.name}#prompt-improver`
+  assert.ok(CLIENT.includes(`inject('plugins.row.config'`), 'client.js does not register into plugins.row.config')
+  assert.ok(CLIENT.includes(`'${seat}'`), `client.js does not claim the seat ${seat}`)
+})
+
+test('the page draws every knob, with bounds that agree with the schema', () => {
+  for (const key of Object.keys(DEFAULTS)) {
+    assert.ok(CLIENT.includes(`key: '${key}'`), `client.js renders no field for ${key}`)
+  }
+  for (const [key, bounds] of Object.entries(BOUNDS)) {
+    const start = CLIENT.indexOf(`key: '${key}'`)
+    assert.ok(start >= 0, `client.js renders no field for ${key}`)
+    const entry = CLIENT.slice(start, start + 500)
+    assert.ok(entry.includes(`min: ${bounds.min}`), `${key}: the field min does not match BOUNDS`)
+    assert.ok(entry.includes(`max: ${bounds.max}`), `${key}: the field max does not match BOUNDS`)
+  }
 })

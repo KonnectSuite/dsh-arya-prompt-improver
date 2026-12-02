@@ -1,10 +1,12 @@
 /**
  * Settings — defaults, bounds, and the schema behind the Configure page.
  *
- * The Host validates a row's config against `Config` and renders the form from
- * it, so this file is the only place a knob's default or range is written down:
- * `BOUNDS` feeds both the schema and the runtime clamp, and the schema's
- * `.default()` calls read `DEFAULTS`. Nothing here duplicates a number.
+ * The Host validates a row's config against `Config`, so this file is the only
+ * place a knob's default or range is written down: `BOUNDS` feeds both the schema
+ * and the runtime clamp, and the schema's `.default()` calls read `DEFAULTS`.
+ * Nothing here duplicates a number. The schema alone draws no form — `client.js`
+ * claims the row's seat in `plugins.row.config` and renders the controls from the
+ * values the Host hands it.
  *
  * `@deepseek-ai/schemastery` is supplied by the Harness at runtime, so it is
  * declared only as an optional peer dependency — a devDependency exists so the
