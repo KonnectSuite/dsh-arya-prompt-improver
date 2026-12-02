@@ -9,7 +9,7 @@ that are easy to break and hard to notice.
 git clone <this repository>
 cd prompt-improver
 npm ci            # installs the schema library the tests need (see rule 2)
-npm test          # 27 unit tests
+npm test          # 29 unit tests
 npm run check     # syntax-check the four runtime modules
 ```
 
@@ -24,15 +24,15 @@ optional peer, with a devDependency so `npm test` can resolve it here.
 | `index.js` | Host half: the HTTP route and the LLM call |
 | `config.js` | Settings: defaults, bounds, the Configure-page schema, and the tolerant clamping readers |
 | `prompt.js` | Pure text logic: command split, instruction text, output cleaning, unchanged detection |
-| `client.js` | Client half: the button, undo, shortcut, styles |
+| `client.js` | Client half: the button, undo, shortcut, styles, and the row's Configure page |
 | `cordis.patch.yml` | The single bundle row installed into a profile |
 
 If a change is about *what the rewrite says*, it belongs in `prompt.js`. If it is about *when the plugin
 refuses*, it belongs in `index.js` (server-side reason) or the `canRun` rule in `client.js` (UI side). A
 new **knob** goes in `config.js` — add it to `DEFAULTS` and `BOUNDS` there, give it `.default(...)`,
-`.volatile()` and a user-facing `.description(...)`, and read it through `normalizeSettings`. A knob that
-is not `.volatile()` would need the plugin remounted to take effect, and `test/config.test.mjs` fails if
-one is dropped.
+`.volatile()` and a user-facing `.description(...)`, read it through `normalizeSettings`, and draw it in
+`client.js`'s `KNOBS` list (rule 7). A knob that is not `.volatile()` would need the plugin remounted to
+take effect, and `test/config.test.mjs` fails if one is dropped.
 
 ## Rules
 
@@ -56,6 +56,12 @@ one is dropped.
    normalized settings outside the request: a volatile change commits without re-running `apply`, so a
    build-time snapshot serves stale values forever. Read per request through `normalizeSettings`, which
    also tolerates plain objects so tests and hand-edited rows keep working.
+7. **A knob needs two halves.** The `Config` schema alone draws nothing. The row on the Plugins page gains
+   a Configure control only when `client.js` registers into the `plugins.row.config` slot under key
+   `<package name>#<row id>`; the Host validates and stores the values and hands them to that page, but it
+   renders no form of its own. Inside the page, look the form up by the **row id alone** — the seat key
+   carries the package and the Host's form lookup does not, so asking with the full key finds nothing and
+   fails quietly. `test/config.test.mjs` pins both halves.
 
 ## Tests
 

@@ -11,19 +11,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- A settings page for the plugin row. `index.js` now exports a `Config` schema, so **Plugin Manager →
-  Prompt Improver → Configure** shows all five knobs — `maxInputChars`, `maxTokens`, `temperature`,
-  `timeoutMs`, `extraInstructions` — each with a description of what turning it does, validated on save.
-  Before this release the row had no schema at all and the only way to change a value was to hand-edit
-  `cordis.patch.yml`.
+- A settings page for the plugin row: **Plugin Manager → Prompt Improver → Configure** shows all five
+  knobs — `maxInputChars`, `maxTokens`, `temperature`, `timeoutMs`, `extraInstructions` — each with a
+  description of what turning it does, validated on save. `config.js` exports the `Config` schema and
+  `client.js` claims the row's seat in the `plugins.row.config` slot; before this release the row had
+  neither, and the only way to change a value was to hand-edit `cordis.patch.yml`.
 - Every knob is `volatile`, so it applies to the **next** rewrite without restarting the app or
   remounting the route. Previously settings were normalized once when the handler was built, so a change
   could not take effect until the plugin was remounted.
 - `config.js` owns defaults, bounds and the clamping readers; the schema and the runtime clamp read the
   same table.
-- Nine more unit tests (27 total) covering the schema, volatile references, bounds, and two regressions:
-  a knob moved after the handler was built still applies, and `temperature: 0` reaches the model instead
-  of being replaced by the default.
+- Eleven more unit tests (29 total) covering the schema, volatile references, bounds, the Configure
+  page's wiring, and two regressions: a knob moved after the handler was built still applies, and
+  `temperature: 0` reaches the model instead of being replaced by the default.
 
 ### Changed
 

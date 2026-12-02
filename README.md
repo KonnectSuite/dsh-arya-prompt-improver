@@ -161,7 +161,7 @@ selected, `413` draft too long, `502` provider failure, `503` no LLM service, `5
 ```bash
 npm ci            # installs the schema library the tests resolve
 npm run check     # syntax-check the four modules
-npm test          # 27 unit tests (node:test)
+npm test          # 29 unit tests (node:test)
 npm pack --dry-run   # inspect exactly what would be published
 ```
 
@@ -180,7 +180,7 @@ Layout:
 index.js           Host half: route, model call
 config.js          Settings: defaults, bounds, Configure-page schema, clamping readers
 prompt.js          Pure drafting/cleaning logic (unit-tested)
-client.js          Client half: the button, undo, shortcut, styles
+client.js          Client half: the button, undo, shortcut, styles, the Configure page
 cordis.patch.yml   The bundle row installed into a profile
 locale/*.json      Display metadata (title, description) for the plugin list
 icon.svg           Display icon
