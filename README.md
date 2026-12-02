@@ -4,6 +4,8 @@ A [DeepSeek Harness](https://github.com/deepseek-ai) (DSH / AryaCode) plugin tha
 chat composer: it takes the rough draft in the box, hands it to your configured model, and replaces it
 with a clearer, more detailed prompt — without leaving the chat box, and with one-click undo.
 
+![The composer holding a rough one-line draft, then the same box holding a structured multi-paragraph rewrite with an undo arrow beside the button.](docs/assets/demo.gif)
+
 You type:
 
 ```text
@@ -91,12 +93,21 @@ on a build without hot reload, restart the app once.
 3. The draft is replaced. If you liked the previous version, press the undo arrow that appears beside
    the button.
 
+![The composer toolbar with the Improve prompt sparkle button between the mode switch and the model picker; an arrow points to it from the label "Improve prompt — Ctrl+Alt+Enter".](docs/assets/composer-button.png)
+
 The plugin never sends a message, never edits a sent message, and never writes to session history. The
 only state it keeps is an in-memory `{before, after}` pair per open session, for undo.
 
 **Privacy:** pressing the button sends the draft text to the LLM provider configured for that
 conversation, under that provider's own terms. Nothing else is transmitted, and nothing is persisted by
 the plugin.
+
+> **Placeholder — recording pending.** The loop at the top of this file is cut from two stills (draft,
+> then rewrite with the undo arrow), because the machine it was captured on has no screen recorder. A
+> proper take would be ~10 s at 1264×625 showing the in-flight state, a rewrite, an undo, and one
+> failure. Save it as `docs/assets/demo.mp4` (H.264, under 2 MB), embed with
+> `<video src="docs/assets/demo.mp4" width="750" autoplay muted loop playsinline></video>`, and drop the
+> GIF.
 
 ## Configuration
 
@@ -105,11 +116,22 @@ below, each with a description of what turning it does. Values are validated on 
 number is refused rather than stored — and every field is *volatile*, so moving a knob applies to the
 next rewrite without restarting the app or remounting the route.
 
+![The Configure page showing Maximum draft length, Maximum output tokens, Temperature and Request timeout, each with its current value and a sentence of guidance beneath it.](docs/assets/configure-page.png)
+
 **Model** is the one control with two keys behind it. Auto follows whatever the chat composer has
 selected; Static pins one model for every rewrite, and the picker lists exactly what this profile can
 route to — the plugin asks the Host for its providers and models rather than keeping a list of its own.
 A pinned provider that is later uninstalled fails the rewrite with a message naming it instead of an
 opaque adapter error.
+
+> **Placeholder — screenshot pending.** `docs/assets/model-picker.png`: the same page with *Model* set to
+> **Static** and the picker open, showing providers grouped and one model selected. It needs a running
+> Host whose half serves `/api/prompt-improver.models` — relaunch the app after installing 1.0.1, or the
+> control renders but lists nothing. Replace this block with:
+>
+> ```markdown
+> ![Model set to Static with the picker open, listing the providers installed in this profile.](docs/assets/model-picker.png)
+> ```
 
 Defaults and bounds live in `config.js` (`DEFAULTS`, `BOUNDS`), and both the schema and the runtime
 clamp read that one table, so the form and the code cannot drift apart.

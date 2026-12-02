@@ -22,6 +22,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   the Host half exposes them over `/api/prompt-improver.models`, because `llm.listProviders` /
   `llm.listModels` are not services the browser can call. A pinned provider that is no longer installed
   fails the rewrite with HTTP 409 naming it, rather than an opaque adapter error.
+- Documentation visuals: a looping before/after of the composer at the top of the README, a callout of the
+  button in the toolbar, and a crop of the Configure page, all under `docs/assets/`. Two captures are
+  placeholders with instructions for replacing them — a proper screen recording, and the model picker,
+  which needs a relaunched Host to list anything.
 - Every knob is `volatile`, so it applies to the **next** rewrite without restarting the app or
   remounting the route. Previously settings were normalized once when the handler was built, so a change
   could not take effect until the plugin was remounted.

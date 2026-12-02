@@ -89,6 +89,26 @@ Two things about validating the schema, learned the hard way: the contract is
 and a `.volatile()` field parses to a reference object rather than its value — so assert through
 `normalizeSettings` or the schema's `toJSON()` metadata, never by deep-equaling the parsed value.
 
+## Docs assets
+
+Screenshots and the demo loop live in `docs/assets/` and are referenced from the README by relative path.
+Keep each one in the tens of kilobytes, name it for what it shows (`composer-button.png`, not
+`shot1.png`), and write alt text that describes the picture on its own — that text is all a screen
+reader gets, and all that survives a broken link.
+
+Capture from a **new session** screen rather than a conversation: the composer hero carries the same
+chrome with nothing in it to redact. Draft text in a screenshot is public, so use the README's own
+example rather than something you were really working on. The harness GUI listens on a loopback port that
+changes with each launch (`netstat` shows it); drive it with a headless browser, screenshot at 1:1
+device-pixel ratio, and crop after the fact rather than resizing the window. Annotate only where a
+callout genuinely helps — one arrow, one label, no wash of colour over the UI.
+
+The GIF is two stills of the same composer, before and after, at about 1.7 s per frame; no screen
+recorder was available where it was made. A real take would replace it, as the placeholder in the README
+says. Anything that cannot be captured yet goes in as a blockquote placeholder naming the file, the exact
+state to capture, and the markdown to drop in — but never reference an image that does not exist, because
+a broken link looks exactly like a working one until someone notices.
+
 ## Commit style
 
 Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`). One logical change per commit. Update
