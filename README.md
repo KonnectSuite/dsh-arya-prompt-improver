@@ -4,6 +4,8 @@ A [DeepSeek Harness](https://github.com/deepseek-ai) (DSH / AryaCode) plugin tha
 chat composer: it takes the rough draft in the box, hands it to your configured model, and replaces it
 with a clearer, more detailed prompt — without leaving the chat box, and with one-click undo.
 
+![The composer holding a rough one-line draft, then the same box holding a structured multi-paragraph rewrite with an undo arrow beside the button.](docs/assets/demo.gif)
+
 You type:
 
 ```text
@@ -80,7 +82,9 @@ on a build without hot reload, restart the app once.
   DeepSeek Harness release).
 - A model configured in the composer. The rewrite uses the model selected for that conversation and
   falls back to the profile's default model selection.
-- Node.js ≥ 20 on the Host side (the plugin itself has **zero runtime dependencies**).
+- Node.js ≥ 20 on the Host side (the plugin ships **zero runtime dependencies**). The settings form needs
+  a harness that provides `@deepseek-ai/schemastery` **≥ 3.18.4 < 4** for `volatile()` fields; on an older
+  build the row's config cannot be saved, and every other feature still works.
 
 ## Usage
 
@@ -89,6 +93,8 @@ on a build without hot reload, restart the app once.
 3. The draft is replaced. If you liked the previous version, press the undo arrow that appears beside
    the button.
 
+![The composer toolbar with the Improve prompt sparkle button between the mode switch and the model picker; an arrow points to it from the label "Improve prompt — Ctrl+Alt+Enter".](docs/assets/composer-button.png)
+
 The plugin never sends a message, never edits a sent message, and never writes to session history. The
 only state it keeps is an in-memory `{before, after}` pair per open session, for undo.
 
@@ -96,28 +102,68 @@ only state it keeps is an in-memory `{before, after}` pair per open session, for
 conversation, under that provider's own terms. Nothing else is transmitted, and nothing is persisted by
 the plugin.
 
+> **Placeholder — recording pending.** The loop at the top of this file is cut from two stills (draft,
+> then rewrite with the undo arrow), because the machine it was captured on has no screen recorder. A
+> proper take would be ~10 s at 1264×625 showing the in-flight state, a rewrite, an undo, and one
+> failure. Save it as `docs/assets/demo.mp4` (H.264, under 2 MB), embed with
+> `<video src="docs/assets/demo.mp4" width="750" autoplay muted loop playsinline></video>`, and drop the
+> GIF.
+
 ## Configuration
 
-All defaults live in `index.js` (`DEFAULTS`) and can be overridden per profile by putting a `config`
-block on the plugin's row in the profile's `cordis.patch.yml`:
+The plugin has a settings page: **Plugin Manager → Prompt Improver → Configure** shows the settings
+below, each with a description of what turning it does. Values are validated on save — an out-of-range
+number is refused rather than stored — and every field is *volatile*, so moving a knob applies to the
+next rewrite without restarting the app or remounting the route.
+
+![The Configure page with Model set to Static and one model pinned, followed by Maximum draft length, Maximum output tokens, Temperature and Request timeout — each with its current value and a sentence of guidance beneath it.](docs/assets/configure-page.png)
+
+**Model** is the one control with two keys behind it. Auto follows whatever the chat composer has
+selected; Static pins one model for every rewrite, and the picker lists exactly what this profile can
+route to — the plugin asks the Host for its providers and models rather than keeping a list of its own.
+A pinned provider that is later uninstalled fails the rewrite with a message naming it instead of an
+opaque adapter error.
+
+![Model set to Static with the picker open, listing every provider installed in this profile, each group headed by its display name.](docs/assets/model-picker.png)
+
+A provider that answers but lists nothing still appears, with nothing under it — so an empty group tells
+you the endpoint is reachable rather than absent. A model that was pinned and is no longer offered keeps
+its own row marked as such instead of being silently reset.
+
+Defaults and bounds live in `config.js` (`DEFAULTS`, `BOUNDS`), and both the schema and the runtime
+clamp read that one table, so the form and the code cannot drift apart.
+
+| Key | Default | Range | Meaning |
+| --- | --- | --- | --- |
+| `modelMode` | `"auto"` | `auto` \| `static` | Whether the rewrite follows the chat's model or the pinned one below. |
+| `staticProvider` | `""` | provider id | Provider of the pinned model. Written together with `staticModel`; empty means follow the chat. |
+| `staticModel` | `""` | model id | Model used when `modelMode` is `static`. Ignored while it is `auto`. |
+| `maxInputChars` | `20000` | 1–200000 | Longest accepted draft (HTTP 413 beyond it). |
+| `maxTokens` | `1600` | 64–16000 | Completion budget for the rewrite. |
+| `temperature` | `0.2` | 0–2 | Sampling temperature; low by design, this is an editing task. `0` is honoured, not swapped for the default. |
+| `timeoutMs` | `60000` | 1000–600000 | Request deadline (HTTP 504 beyond it). |
+| `extraInstructions` | `""` | up to 4000 chars | House-style line appended to the rewrite instructions, e.g. tone, spelling, or a required output shape. |
+
+`staticProvider` and `staticModel` are stored as a pair but written as two values, so a model id
+containing a slash survives; a `static` mode with either half missing is demoted to `auto` on read
+rather than guessed at.
+
+Hand-editing still works: a `config` block on the plugin's row in the profile's `cordis.patch.yml`
+overrides these per profile, and is what a git-installed row starts with.
 
 ```yaml
 - id: prompt-improver
   name: "@aryacode/dsh-arya-prompt-improver"
   config:
+    modelMode: static
+    staticProvider: deepseek
+    staticModel: deepseek-chat
     timeoutMs: 60000
     extraInstructions: Prefer British spelling.
 ```
 
-| Key | Default | Meaning |
-| --- | --- | --- |
-| `maxInputChars` | `20000` | Longest accepted draft (HTTP 413 beyond it). |
-| `maxTokens` | `1600` | Completion budget for the rewrite. |
-| `temperature` | `0.2` | Sampling temperature; low by design, this is an editing task. |
-| `timeoutMs` | `60000` | Request deadline (HTTP 504 beyond it). |
-| `extraInstructions` | `""` | House-style line appended to the rewrite instructions, e.g. tone, spelling, or a required output shape. |
-
-Values are clamped to sane ranges on load, so a typo cannot disable the timeout.
+Values outside the range are clamped on read rather than trusted, so a typo in a hand-edited row cannot
+disable the timeout.
 
 ## How it works
 
@@ -139,31 +185,37 @@ composer draft ──► Client half (client.js) ──POST /api/prompt-improver
   is a stable, documented Host surface for exactly this case.
 - **`prompt.js`** is pure and dependency-free: it splits a leading slash command, assembles the final
   draft, cleans the model's output (fences, stray quotes, "here is your prompt:" openers), and decides
-  whether the result is effectively unchanged. All 18 unit tests target this file and the route handler.
+  whether the result is effectively unchanged. The unit tests target this file, `config.js`, and the route
+  handler.
 
 Status codes returned by the route: `400` malformed or empty draft, `405` non-POST, `409` no model
-selected, `413` draft too long, `502` provider failure, `503` no LLM service, `504` timeout.
+selected or a pinned provider that is no longer installed, `413` draft too long, `502` provider failure, `503` no LLM service, `504` timeout.
 
 ## Development
 
 ```bash
-npm run check   # syntax-check the three modules
-npm test        # 18 unit tests (node:test, no dependencies)
+npm ci            # installs the schema library the tests resolve
+npm run check     # syntax-check the four modules
+npm test          # 36 unit tests (node:test)
 npm pack --dry-run   # inspect exactly what would be published
 ```
 
-There is no build step and no bundler: the files in this repository are the files that ship.
+There is no build step and no bundler: the files in this repository are the files that ship. The plugin
+has no runtime dependencies — `@deepseek-ai/schemastery` comes from the Host, and is only a devDependency
+here so the test run can build the schema.
 
-To iterate against a live harness, install the checkout into a profile (see *Install*) and add a second
-copy of the row pointing at the workspace directory; the Host half reloads with the plugin row, and the
-Client half reloads through the client module loader.
+To iterate against a live harness, install the checkout's absolute directory with the Plugin Manager.
+pnpm links it, so edits are picked up — but replacing an already-installed bundle's code needs a fresh
+module generation: restart the app once (and refresh the page) after changing `index.js` or `config.js`.
+A client-half change usually needs only the refresh.
 
 Layout:
 
 ```text
-index.js           Host half: route, model call, settings
+index.js           Host half: route, model call
+config.js          Settings: defaults, bounds, Configure-page schema, clamping readers
 prompt.js          Pure drafting/cleaning logic (unit-tested)
-client.js          Client half: the button, undo, shortcut, styles
+client.js          Client half: the button, undo, shortcut, styles, the Configure page
 cordis.patch.yml   The bundle row installed into a profile
 locale/*.json      Display metadata (title, description) for the plugin list
 icon.svg           Display icon
@@ -171,8 +223,8 @@ LICENSE            MIT license text
 test/*.test.mjs    node:test suites
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules that matter here (no new dependencies, keep
-`prompt.js` pure, client factories side-effect free).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the coding rules that matter here (no new runtime
+dependencies, keep `prompt.js` pure, client factories side-effect free, settings arrive as references).
 
 ## Distribution
 

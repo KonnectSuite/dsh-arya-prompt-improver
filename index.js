@@ -2,11 +2,10 @@
  * Prompt improver — Host half.
  *
  * Owns one route the composer button calls, and turns the draft into a rewrite
- * through the profile's model service. No Harness package is imported here: a
- * workspace-authored bundle is linked into the profile, so bare specifiers
- * would resolve against the workspace rather than the profile's modules. The
- * services are reached through `ctx.get`, which keeps the plugin inert instead
- * of broken in a profile without them.
+ * through the profile's model service. The services are reached through
+ * `ctx.get`, which keeps the plugin inert instead of broken in a profile
+ * without them. The only bare import is `./config.js`, whose own external is
+ * the host-provided schema library — see that file and CONTRIBUTING rule 2.
  */
 
 import {
@@ -17,51 +16,26 @@ import {
   splitLeadingCommand,
   systemPrompt,
 } from './prompt.js'
+import { normalizeSettings } from './config.js'
 
 /** The route the Client half calls; document-relative on the browser side. */
 export const ROUTE = '/api/prompt-improver.rewrite'
 
-/** Tunable defaults; a row `config` overrides them without needing a schema. */
-const DEFAULTS = Object.freeze({
-  maxInputChars: 20000,
-  maxTokens: 1600,
-  temperature: 0.2,
-  timeoutMs: 60000,
-  extraInstructions: '',
-})
+/**
+ * The route the Configure page calls for the list a Static model is picked from.
+ * `llm.listModels` is not a remote service, so the browser cannot call it itself
+ * and the Host has to flatten it here.
+ */
+export const MODELS_ROUTE = '/api/prompt-improver.models'
+
+/**
+ * The row's config schema and the settings readers live in `./config.js`; they
+ * are re-exported here so the published surface stays a superset of 1.0.0.
+ */
+export { Config, DEFAULTS, normalizeSettings } from './config.js'
 
 /** The Host service this plugin cannot work without. */
 export const inject = ['connection']
-
-/**
- * Clamp one numeric setting.
- * @param {unknown} value - candidate value.
- * @param {number} fallback - default.
- * @param {number} min - lower bound.
- * @param {number} max - upper bound.
- * @returns {number} the clamped value.
- */
-function numberSetting(value, fallback, min, max) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
-  return Math.min(Math.max(value, min), max)
-}
-
-/**
- * Merge a row config over the defaults.
- * @param {unknown} config - the plugin row's config.
- * @returns {{ maxInputChars: number, maxTokens: number, temperature: number, timeoutMs: number, extraInstructions: string }} settings.
- */
-export function normalizeSettings(config) {
-  const input = config !== null && typeof config === 'object' ? config : {}
-  const extra = typeof input.extraInstructions === 'string' ? input.extraInstructions.trim().slice(0, 4000) : ''
-  return {
-    maxInputChars: Math.trunc(numberSetting(input.maxInputChars, DEFAULTS.maxInputChars, 1, 200000)),
-    maxTokens: Math.trunc(numberSetting(input.maxTokens, DEFAULTS.maxTokens, 64, 16000)),
-    temperature: numberSetting(input.temperature, DEFAULTS.temperature, 0, 2),
-    timeoutMs: Math.trunc(numberSetting(input.timeoutMs, DEFAULTS.timeoutMs, 1000, 600000)),
-    extraInstructions: extra,
-  }
-}
 
 /**
  * One JSON answer.
@@ -89,12 +63,32 @@ function budgetSignal(parent, timeoutMs) {
 }
 
 /**
- * Resolve the provider/model pair for one rewrite.
+ * The fixed model the row asks for, when it asks for one. A static route carries
+ * no `reasoningEffort`: the chosen provider decides its own default, which is
+ * what a user who pinned a model expects.
+ * @param {{ modelMode?: string, staticProvider?: string, staticModel?: string } | undefined} settings - normalized settings.
+ * @returns {{ provider: string, model: string } | null} the pinned route, or null to follow the chat.
+ */
+function staticRoute(settings) {
+  if (settings === null || settings === undefined || settings.modelMode !== 'static') return null
+  const provider = typeof settings.staticProvider === 'string' ? settings.staticProvider.trim() : ''
+  const model = typeof settings.staticModel === 'string' ? settings.staticModel.trim() : ''
+  if (provider === '' || model === '') return null
+  return { provider, model }
+}
+
+/**
+ * Resolve the provider/model pair for one rewrite. A row pinned to Static wins
+ * over both the composer's selection and whatever route the request carries, so
+ * the plugin keeps using its own model while the chat moves on to another.
  * @param {{ provider?: unknown, model?: unknown, reasoningEffort?: unknown }} payload - request body.
  * @param {() => ({ provider?: unknown, model?: unknown, reasoningEffort?: unknown } | null)} getSelection - default route reader.
+ * @param {{ modelMode?: string, staticProvider?: string, staticModel?: string } | undefined} [settings] - normalized settings; absent means Auto.
  * @returns {{ provider: string, model: string, reasoningEffort?: string } | null} the route, or null when unknown.
  */
-export function resolveRoute(payload, getSelection) {
+export function resolveRoute(payload, getSelection, settings) {
+  const pinned = staticRoute(settings)
+  if (pinned !== null) return pinned
   const provider = typeof payload.provider === 'string' ? payload.provider.trim() : ''
   const model = typeof payload.model === 'string' ? payload.model.trim() : ''
   const requested = typeof payload.reasoningEffort === 'string' ? payload.reasoningEffort.trim() : ''
@@ -131,11 +125,17 @@ function failure(error, signal) {
 /**
  * Build the route handler. Kept separate from `apply` so tests can drive it
  * with a stub model service and no Harness runtime.
- * @param {{ getLlm: () => unknown, getSelection: () => unknown, settings?: unknown }} options - service readers and settings.
+ *
+ * Settings are resolved once per request from `getSettings()` rather than once
+ * at build time: a volatile knob commits without re-running `apply`, so a
+ * handler built at mount would otherwise keep the value it read at boot.
+ * `settings` is accepted for callers with no volatile config — the tests, and
+ * any hand-built handler.
+ * @param {{ getLlm: () => unknown, getSelection: () => unknown, settings?: unknown, getSettings?: () => unknown }} options - service readers and settings.
  * @returns {(request: Request) => Promise<Response>} the handler.
  */
 export function createHandler(options) {
-  const settings = normalizeSettings(options.settings)
+  const readSettings = options.getSettings ?? (() => options.settings)
   const getLlm = options.getLlm
   const getSelection = options.getSelection
 
@@ -143,6 +143,8 @@ export function createHandler(options) {
     if (request.method !== 'POST') {
       return json({ ok: false, code: 'method_not_allowed', message: 'POST only.' }, 405)
     }
+
+    const settings = normalizeSettings(readSettings())
 
     let payload
     try {
@@ -176,12 +178,29 @@ export function createHandler(options) {
       return json({ ok: false, code: 'no_llm', message: 'This profile has no model service.' }, 503)
     }
 
-    const route = resolveRoute(payload, () => {
-      const selected = getSelection()
-      return selected === null || typeof selected !== 'object' ? null : selected
-    })
+    const route = resolveRoute(
+      payload,
+      () => {
+        const selected = getSelection()
+        return selected === null || typeof selected !== 'object' ? null : selected
+      },
+      settings,
+    )
     if (route === null) {
       return json({ ok: false, code: 'no_model', message: 'Pick a model in the composer first.' }, 409)
+    }
+    // A pinned provider that has since been removed would otherwise fail with an
+    // adapter error naming nothing the user can act on.
+    if (
+      settings.modelMode === 'static' &&
+      typeof llm.listProviders === 'function' &&
+      !llm.listProviders().some((info) => info !== null && info.id === route.provider)
+    ) {
+      return json({
+        ok: false,
+        code: 'unknown_provider',
+        message: `The model provider "${route.provider}" is not installed in this profile. Choose another model on the plugin's settings page, or switch Model back to Auto.`,
+      }, 409)
     }
 
     const signal = budgetSignal(request.signal, settings.timeoutMs)
@@ -237,14 +256,67 @@ export function createHandler(options) {
 }
 
 /**
+ * Build the handler that answers the Configure page with every model this
+ * profile can route to. Providers are asked one at a time and a provider that
+ * throws is skipped: one unresponsive endpoint must not empty the list the user
+ * needs in order to fix their setting.
+ * @param {{ getLlm: () => unknown }} options - service readers.
+ * @returns {(request: Request) => Promise<Response>} the handler.
+ */
+export function createModelLister(options) {
+  const getLlm = options.getLlm
+
+  return async function handle(request) {
+    if (request.method !== 'GET') {
+      return json({ ok: false, code: 'method_not_allowed', message: 'GET only.' }, 405)
+    }
+
+    const llm = getLlm()
+    if (llm === null || llm === undefined || typeof llm.listProviders !== 'function') {
+      return json({ ok: false, code: 'no_llm', message: 'This profile has no model service.' }, 503)
+    }
+
+    const providers = []
+    const models = []
+    for (const info of llm.listProviders()) {
+      if (info === null || typeof info !== 'object' || typeof info.id !== 'string' || info.id === '') continue
+      const providerName = typeof info.name === 'string' && info.name.trim() !== '' ? info.name.trim() : info.id
+      providers.push({ id: info.id, name: providerName })
+      if (typeof llm.listModels !== 'function') continue
+      let advertised
+      try {
+        advertised = await llm.listModels(info.id)
+      } catch {
+        continue
+      }
+      for (const model of Array.isArray(advertised) ? advertised : []) {
+        if (model === null || typeof model !== 'object' || typeof model.id !== 'string' || model.id === '') continue
+        models.push({
+          provider: info.id,
+          providerName,
+          id: model.id,
+          name: typeof model.name === 'string' && model.name.trim() !== '' ? model.name.trim() : model.id,
+        })
+      }
+    }
+
+    return json({ ok: true, providers, models })
+  }
+}
+
+/**
  * Mount the Host half.
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
  * @param {unknown} [config] - the row's config.
  */
 export function apply(ctx, config) {
+  // `config` is handed over as a reader, not a snapshot. Nothing is cached per
+  // config here, so the `loader/volatile-update` event needs no listener: the
+  // next request simply resolves the values the loader just committed.
+  const getLlm = () => (typeof ctx.get === 'function' ? ctx.get('llm', false) ?? null : null)
   const handler = createHandler({
-    settings: config,
-    getLlm: () => (typeof ctx.get === 'function' ? ctx.get('llm', false) ?? null : null),
+    getSettings: () => config,
+    getLlm,
     getSelection: () => {
       if (typeof ctx.get !== 'function') return null
       const service = ctx.get('agentDefaultModel', false)
@@ -262,5 +334,16 @@ export function apply(ctx, config) {
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: handler,
+  }))
+
+  const listModels = createModelLister({ getLlm })
+  // `requestBody` is required on every route, GET included: the carrier reads it to
+  // decide how to admit the body, and a route without it is answered 400 before the
+  // handler runs. Do not "optimize" it away because this method has no body.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: MODELS_ROUTE,
+    methods: ['GET'],
+    requestBody: 'buffered',
+    fetch: listModels,
   }))
 }
