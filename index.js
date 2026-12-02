@@ -337,9 +337,13 @@ export function apply(ctx, config) {
   }))
 
   const listModels = createModelLister({ getLlm })
+  // `requestBody` is required on every route, GET included: the carrier reads it to
+  // decide how to admit the body, and a route without it is answered 400 before the
+  // handler runs. Do not "optimize" it away because this method has no body.
   ctx.effect(() => ctx.connection.fetch.register({
     path: MODELS_ROUTE,
     methods: ['GET'],
+    requestBody: 'buffered',
     fetch: listModels,
   }))
 }

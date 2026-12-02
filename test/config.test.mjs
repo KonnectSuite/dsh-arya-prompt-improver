@@ -9,6 +9,7 @@ import { MODELS_ROUTE } from '../index.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const CLIENT = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+const HOST = readFileSync(path.join(ROOT, 'index.js'), 'utf8')
 const MANIFEST = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 /** Run the schema the way the Host does, through the Standard Schema contract. */
@@ -165,4 +166,19 @@ test('the browser half asks the Host for models instead of guessing them', () =>
   // would leave the picker permanently empty rather than failing loudly.
   assert.equal(MODELS_ROUTE, '/api/prompt-improver.models')
   assert.ok(CLIENT.includes("'api/prompt-improver.models'"), 'client.js does not fetch the model list route')
+})
+
+test('every registered route declares how its request body is read', () => {
+  // `requestBody` is required on `ConnectionFetchRoute`. A route registered without
+  // it is answered 400 by the carrier before the handler runs, so the browser half
+  // sees a failure that names neither the route nor the missing option.
+  const registrations = [...HOST.matchAll(/fetch\.register\(\{([\s\S]*?)\}\)/g)]
+  assert.ok(registrations.length >= 2, 'expected both the rewrite and the model list route')
+  for (const [, body] of registrations) {
+    const path = /path: ([A-Z_]+)/.exec(body)?.[1] ?? 'unknown'
+    assert.ok(
+      /requestBody: '(?:buffered|streaming)'/.test(body),
+      `route ${path} is registered without requestBody and would be answered 400`,
+    )
+  }
 })
