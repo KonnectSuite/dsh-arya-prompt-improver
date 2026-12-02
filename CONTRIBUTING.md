@@ -8,31 +8,43 @@ that are easy to break and hard to notice.
 ```bash
 git clone <this repository>
 cd prompt-improver
-npm test          # 18 unit tests, no install step, no dependencies
-npm run check     # syntax-check the three runtime modules
+npm ci            # installs the schema library the tests need (see rule 2)
+npm test          # 27 unit tests
+npm run check     # syntax-check the four runtime modules
 ```
 
-There is no build step, no bundler and no dependencies. `npm install` is only needed if you add tooling,
-which the project currently does not use.
+There is no build step and no bundler. The plugin ships **no runtime dependencies**: the one external it
+uses, `@deepseek-ai/schemastery`, is supplied by the Host at load time and is declared only as an
+optional peer, with a devDependency so `npm test` can resolve it here.
 
 ## Layout and where a change goes
 
 | File | Responsibility |
 | --- | --- |
-| `index.js` | Host half: the HTTP route, the LLM call, settings clamping |
+| `index.js` | Host half: the HTTP route and the LLM call |
+| `config.js` | Settings: defaults, bounds, the Configure-page schema, and the tolerant clamping readers |
 | `prompt.js` | Pure text logic: command split, instruction text, output cleaning, unchanged detection |
 | `client.js` | Client half: the button, undo, shortcut, styles |
 | `cordis.patch.yml` | The single bundle row installed into a profile |
 
 If a change is about *what the rewrite says*, it belongs in `prompt.js`. If it is about *when the plugin
-refuses*, it belongs in `index.js` (server-side reason) or the `canRun` rule in `client.js` (UI side).
+refuses*, it belongs in `index.js` (server-side reason) or the `canRun` rule in `client.js` (UI side). A
+new **knob** goes in `config.js` — add it to `DEFAULTS` and `BOUNDS` there, give it `.default(...)`,
+`.volatile()` and a user-facing `.description(...)`, and read it through `normalizeSettings`. A knob that
+is not `.volatile()` would need the plugin remounted to take effect, and `test/config.test.mjs` fails if
+one is dropped.
 
 ## Rules
 
 1. **Keep `prompt.js` pure.** No `ctx`, no I/O, no clock, no randomness. It is the only fully unit-tested
    surface, and that is what makes it safe to iterate on the prompt wording.
-2. **No new runtime dependencies.** The Host half intentionally imports nothing, so it stays loadable
-   from any profile without packaging work. If you think you need one, open an issue first.
+2. **No new runtime dependencies.** The Host half is loadable from any profile without packaging work,
+   and that is the point. The one exemption is a package the Harness itself provides — currently
+   `@deepseek-ai/cordis` (types only) and `@deepseek-ai/schemastery` (the config schema). Declare those
+   as `peerDependencies` with `peerDependenciesMeta.optional: true` plus a `devDependency` for the test
+   run, and **never** under `dependencies`: a real runtime dependency of a linked bundle resolves against
+   the workspace, not the profile, which is exactly how a plugin ends up shipping a second copy of the
+   host's library. Anything else needs an issue first.
 3. **Client factories stay side-effect free.** Everything `client.js` does at load time must be inside
    `apply(ctx)` and registered with `ctx.effect(...)`, so hot reload and unload are clean.
 4. **Never write the whole draft around user state you did not read.** Rewrites go through
@@ -40,6 +52,10 @@ refuses*, it belongs in `index.js` (server-side reason) or the `canRun` rule in 
    draft contains `@` reference chips.
 5. **Status codes and messages are part of the contract.** See the table in the README; keep the UI's
    copy in sync with `client.js`'s message map.
+6. **Settings arrive as volatile references.** Never destructure `config` inside `apply` and never cache
+   normalized settings outside the request: a volatile change commits without re-running `apply`, so a
+   build-time snapshot serves stale values forever. Read per request through `normalizeSettings`, which
+   also tolerates plain objects so tests and hand-edited rows keep working.
 
 ## Tests
 
@@ -49,9 +65,14 @@ node --test "test/*.test.mjs"             # same thing, without npm
 node --test test/prompt.test.mjs          # one file
 ```
 
-Add a test for every behaviour change in `prompt.js` or a status code in `index.js`. Tests must not call
-a real model: `test/handler.test.mjs` injects a fake `llm` whose `prepareCall` returns a generator of
-`text-delta` chunks followed by `finish`.
+Add a test for every behaviour change in `prompt.js`, a status code in `index.js`, or a knob in
+`config.js`. Tests must not call a real model: `test/handler.test.mjs` injects a fake `llm` whose
+`prepareCall` returns a generator of `text-delta` chunks followed by `finish`.
+
+Two things about validating the schema, learned the hard way: the contract is
+`Config['~standard'].validate(value)`, whose `issues` is `undefined` (not `[]`) when the input is good,
+and a `.volatile()` field parses to a reference object rather than its value — so assert through
+`normalizeSettings` or the schema's `toJSON()` metadata, never by deep-equaling the parsed value.
 
 ## Commit style
 
