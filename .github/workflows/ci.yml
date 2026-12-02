@@ -21,6 +21,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      # config.js imports the schema library the Host normally provides, so the
+      # devDependency has to be installed here for the suite to run at all.
+      - name: Install devDependencies
+        run: npm ci
       - name: Syntax check
         run: npm run check
       - name: Unit tests
@@ -34,5 +38,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Install devDependencies
+        run: npm ci
       - name: Check what npm would publish
         run: npm pack --dry-run

@@ -2,11 +2,10 @@
  * Prompt improver — Host half.
  *
  * Owns one route the composer button calls, and turns the draft into a rewrite
- * through the profile's model service. No Harness package is imported here: a
- * workspace-authored bundle is linked into the profile, so bare specifiers
- * would resolve against the workspace rather than the profile's modules. The
- * services are reached through `ctx.get`, which keeps the plugin inert instead
- * of broken in a profile without them.
+ * through the profile's model service. The services are reached through
+ * `ctx.get`, which keeps the plugin inert instead of broken in a profile
+ * without them. The only bare import is `./config.js`, whose own external is
+ * the host-provided schema library — see that file and CONTRIBUTING rule 2.
  */
 
 import {
@@ -17,51 +16,19 @@ import {
   splitLeadingCommand,
   systemPrompt,
 } from './prompt.js'
+import { normalizeSettings } from './config.js'
 
 /** The route the Client half calls; document-relative on the browser side. */
 export const ROUTE = '/api/prompt-improver.rewrite'
 
-/** Tunable defaults; a row `config` overrides them without needing a schema. */
-const DEFAULTS = Object.freeze({
-  maxInputChars: 20000,
-  maxTokens: 1600,
-  temperature: 0.2,
-  timeoutMs: 60000,
-  extraInstructions: '',
-})
+/**
+ * The row's config schema and the settings readers live in `./config.js`; they
+ * are re-exported here so the published surface stays a superset of 1.0.0.
+ */
+export { Config, DEFAULTS, normalizeSettings } from './config.js'
 
 /** The Host service this plugin cannot work without. */
 export const inject = ['connection']
-
-/**
- * Clamp one numeric setting.
- * @param {unknown} value - candidate value.
- * @param {number} fallback - default.
- * @param {number} min - lower bound.
- * @param {number} max - upper bound.
- * @returns {number} the clamped value.
- */
-function numberSetting(value, fallback, min, max) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
-  return Math.min(Math.max(value, min), max)
-}
-
-/**
- * Merge a row config over the defaults.
- * @param {unknown} config - the plugin row's config.
- * @returns {{ maxInputChars: number, maxTokens: number, temperature: number, timeoutMs: number, extraInstructions: string }} settings.
- */
-export function normalizeSettings(config) {
-  const input = config !== null && typeof config === 'object' ? config : {}
-  const extra = typeof input.extraInstructions === 'string' ? input.extraInstructions.trim().slice(0, 4000) : ''
-  return {
-    maxInputChars: Math.trunc(numberSetting(input.maxInputChars, DEFAULTS.maxInputChars, 1, 200000)),
-    maxTokens: Math.trunc(numberSetting(input.maxTokens, DEFAULTS.maxTokens, 64, 16000)),
-    temperature: numberSetting(input.temperature, DEFAULTS.temperature, 0, 2),
-    timeoutMs: Math.trunc(numberSetting(input.timeoutMs, DEFAULTS.timeoutMs, 1000, 600000)),
-    extraInstructions: extra,
-  }
-}
 
 /**
  * One JSON answer.
@@ -131,11 +98,17 @@ function failure(error, signal) {
 /**
  * Build the route handler. Kept separate from `apply` so tests can drive it
  * with a stub model service and no Harness runtime.
- * @param {{ getLlm: () => unknown, getSelection: () => unknown, settings?: unknown }} options - service readers and settings.
+ *
+ * Settings are resolved once per request from `getSettings()` rather than once
+ * at build time: a volatile knob commits without re-running `apply`, so a
+ * handler built at mount would otherwise keep the value it read at boot.
+ * `settings` is accepted for callers with no volatile config — the tests, and
+ * any hand-built handler.
+ * @param {{ getLlm: () => unknown, getSelection: () => unknown, settings?: unknown, getSettings?: () => unknown }} options - service readers and settings.
  * @returns {(request: Request) => Promise<Response>} the handler.
  */
 export function createHandler(options) {
-  const settings = normalizeSettings(options.settings)
+  const readSettings = options.getSettings ?? (() => options.settings)
   const getLlm = options.getLlm
   const getSelection = options.getSelection
 
@@ -143,6 +116,8 @@ export function createHandler(options) {
     if (request.method !== 'POST') {
       return json({ ok: false, code: 'method_not_allowed', message: 'POST only.' }, 405)
     }
+
+    const settings = normalizeSettings(readSettings())
 
     let payload
     try {
@@ -242,8 +217,11 @@ export function createHandler(options) {
  * @param {unknown} [config] - the row's config.
  */
 export function apply(ctx, config) {
+  // `config` is handed over as a reader, not a snapshot. Nothing is cached per
+  // config here, so the `loader/volatile-update` event needs no listener: the
+  // next request simply resolves the values the loader just committed.
   const handler = createHandler({
-    settings: config,
+    getSettings: () => config,
     getLlm: () => (typeof ctx.get === 'function' ? ctx.get('llm', false) ?? null : null),
     getSelection: () => {
       if (typeof ctx.get !== 'function') return null

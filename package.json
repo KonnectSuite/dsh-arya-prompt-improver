@@ -1,17 +1,19 @@
 {
   "name": "@aryacode/dsh-arya-prompt-improver",
-  "version": "1.0.0",
-  "description": "DeepSeek Harness composer button that rewrites your draft into a clearer, more detailed prompt before you send it, with one-click undo.",
+  "version": "1.0.1",
+  "description": "DeepSeek Harness composer button that rewrites your draft into a clearer, more detailed prompt before you send it, with one-click undo and adjustable settings.",
   "type": "module",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
+    "./config": "./config.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
     "prompt.js",
+    "config.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -46,8 +48,23 @@
   },
   "scripts": {
     "test": "node --test",
-    "check": "node --check index.js && node --check client.js && node --check prompt.js",
-    "prepack": "node --check index.js && node --check client.js && node --check prompt.js && node --test"
+    "check": "node --check index.js && node --check config.js && node --check client.js && node --check prompt.js",
+    "prepack": "node --check index.js && node --check config.js && node --check client.js && node --check prompt.js && node --test"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.0.4",
+    "@deepseek-ai/schemastery": ">=3.18.4 <4"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/schemastery": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "^3.18.5"
   },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

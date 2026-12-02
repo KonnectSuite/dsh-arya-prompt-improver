@@ -144,3 +144,32 @@ test('falls back to the selection when the body carries no route', () => {
   assert.equal(resolveRoute({}, () => null), null)
   assert.deepEqual(resolveRoute({ provider: 'x', model: 'y' }, () => null), { provider: 'x', model: 'y' })
 })
+
+test('a knob moved after the handler was built applies to the next rewrite', async () => {
+  // A volatile setting commits without re-running `apply`, so the handler must
+  // re-read its config per request; a snapshot taken at build time would keep
+  // rejecting drafts against a limit the user has already raised.
+  let config = { maxInputChars: 10 }
+  const llm = fakeLlm(['Improved.'])
+  const handler = createHandler({
+    getSettings: () => config,
+    getLlm: () => llm,
+    getSelection: () => ({ provider: 'test', model: 'test-model' }),
+  })
+
+  const rejected = await handler(post({ text: 'a'.repeat(11) }))
+  assert.equal(rejected.status, 413)
+  assert.match((await rejected.json()).message, /longer than 10/)
+
+  config = { maxInputChars: 50 }
+  const accepted = await handler(post({ text: 'a'.repeat(11) }))
+  assert.equal(accepted.status, 200)
+})
+
+test('a temperature of zero reaches the model instead of the default', async () => {
+  const llm = fakeLlm(['Improved.'])
+  const answer = await handlerWith(llm, undefined, { temperature: 0 })(post({ text: 'hi' }))
+  assert.equal(answer.status, 200)
+  assert.equal(llm.calls.prepare[0].config.temperature, 0)
+  assert.equal(llm.calls.stream[0].temperature, 0)
+})
