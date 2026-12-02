@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createHandler, resolveRoute } from '../index.js'
+import { createHandler, createModelLister, resolveRoute } from '../index.js'
 
 const URL = 'http://local/api/prompt-improver.rewrite'
 
@@ -172,4 +172,75 @@ test('a temperature of zero reaches the model instead of the default', async () 
   assert.equal(answer.status, 200)
   assert.equal(llm.calls.prepare[0].config.temperature, 0)
   assert.equal(llm.calls.stream[0].temperature, 0)
+})
+
+test('a row pinned to Static rewrites with that model whatever the chat uses', async () => {
+  // The point of Static: the conversation may move to another model and the rewrite
+  // must not follow it. The pinned route also carries no reasoning effort, so the
+  // provider decides its own default instead of inheriting the chat's.
+  const llm = fakeLlm(['Improved.'])
+  const handler = handlerWith(llm, { provider: 'openai', model: 'gpt-4o', reasoningEffort: 'low' }, {
+    modelMode: 'static',
+    staticProvider: 'deepseek',
+    staticModel: 'deepseek-chat',
+  })
+  const answer = await handler(post({ text: 'hi' }))
+  assert.equal(answer.status, 200)
+  assert.equal(llm.calls.prepare[0].config.provider, 'deepseek')
+  assert.equal(llm.calls.prepare[0].config.model, 'deepseek-chat')
+  assert.equal('reasoningEffort' in llm.calls.prepare[0].config, false)
+})
+
+test('Static with an incomplete pair still follows the chat', async () => {
+  const llm = fakeLlm(['Improved.'])
+  const handler = handlerWith(llm, undefined, { modelMode: 'static', staticProvider: 'deepseek', staticModel: '' })
+  const answer = await handler(post({ text: 'hi' }))
+  assert.equal(answer.status, 200)
+  assert.equal(llm.calls.prepare[0].config.provider, 'test')
+  assert.equal(llm.calls.prepare[0].config.model, 'test-model')
+})
+
+test('a pinned provider that has gone away is named, not guessed at', async () => {
+  // Without this the adapter fails with an error that names nothing the user can act on.
+  const llm = fakeLlm(['Improved.'])
+  llm.listProviders = () => [{ id: 'other', name: 'Other' }]
+  const handler = handlerWith(llm, undefined, { modelMode: 'static', staticProvider: 'deepseek', staticModel: 'deepseek-chat' })
+  const answer = await handler(post({ text: 'hi' }))
+  assert.equal(answer.status, 409)
+  const body = await answer.json()
+  assert.equal(body.code, 'unknown_provider')
+  assert.match(body.message, /deepseek/)
+})
+
+test('the model list flattens providers and survives one endpoint failing', async () => {
+  const listModels = createModelLister({
+    getLlm: () => ({
+      listProviders: () => [
+        { id: 'openai', name: 'OpenAI' },
+        null,
+        { id: '', name: 'ignored' },
+        { id: 'broken', name: 'Broken endpoint' },
+      ],
+      async listModels(provider) {
+        if (provider === 'broken') throw new Error('offline')
+        return [{ id: 'gpt-4o', name: 'GPT-4o' }, { id: 'o', name: 'o' }, null]
+      },
+    }),
+  })
+  const answer = await listModels(new Request('http://local/api/prompt-improver.models'))
+  assert.equal(answer.status, 200)
+  const body = await answer.json()
+  assert.equal(body.ok, true)
+  assert.deepEqual(body.providers, [{ id: 'openai', name: 'OpenAI' }, { id: 'broken', name: 'Broken endpoint' }])
+  // The provider stays listed even though its models failed: the user needs to see
+  // it exists in order to understand why the picker has nothing under it.
+  assert.deepEqual(body.models, [{ provider: 'openai', providerName: 'OpenAI', id: 'gpt-4o', name: 'GPT-4o' }, { provider: 'openai', providerName: 'OpenAI', id: 'o', name: 'o' }])
+})
+
+test('the model list refuses the wrong method and says so without a model service', async () => {
+  const listModels = createModelLister({ getLlm: () => null })
+  const wrongMethod = await listModels(new Request('http://local/api/prompt-improver.models', { method: 'POST' }))
+  assert.equal(wrongMethod.status, 405)
+  const noService = await listModels(new Request('http://local/api/prompt-improver.models'))
+  assert.equal(noService.status, 503)
 })

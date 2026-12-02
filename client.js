@@ -22,6 +22,8 @@ window.__ModuleLoader__.load({
     const NS = 'prompt-improver'
     /** Route registered by the Host half; document-relative so the shell's base URI applies. */
     const ROUTE = 'api/prompt-improver.rewrite'
+    /** Where the Configure page asks the Host which models exist. */
+    const MODELS_ROUTE = 'api/prompt-improver.models'
     /** Composer phases in which the draft is read-only. */
     const FROZEN_PHASES = ['adjudicating', 'submitting', 'sending']
     /** How long a transient chip stays up. */
@@ -380,12 +382,38 @@ window.__ModuleLoader__.load({
     const ROW_KEY = '@aryacode/dsh-arya-prompt-improver#prompt-improver'
 
     /**
+     * The two config keys the model picker writes as one choice. A provider route
+     * and a model id are stored separately so nothing ever has to parse a config
+     * value back into a pair, and a model id containing a slash stays intact.
+     */
+    const MODEL_KEYS = Object.freeze({ provider: 'staticProvider', model: 'staticModel' })
+
+    /** The two modes, in the order the select lists them. */
+    const MODEL_MODE_OPTIONS = Object.freeze([
+      Object.freeze({ value: 'auto', label: 'Auto \u2014 the model selected in the chat' }),
+      Object.freeze({ value: 'static', label: 'Static \u2014 always this model' }),
+    ])
+
+    /**
      * One entry per setting, in the order the page draws them. The bounds and
      * wording here are for the controls; `config.js` owns the values the Host
      * validates and clamps with, and `test/config.test.mjs` fails if the two
      * disagree, so a knob cannot quietly drift out of its declared range.
      */
     const KNOBS = [
+      {
+        key: 'modelMode',
+        label: 'Model',
+        type: 'select',
+        options: MODEL_MODE_OPTIONS,
+        hint: 'Auto follows whatever model the composer has selected, so the rewrite always matches the conversation. Static pins one model for every rewrite, whatever the chat is set to.',
+      },
+      {
+        key: 'staticModel',
+        label: 'Static model',
+        type: 'model',
+        hint: 'The model used when Model is set to Static. The list comes from the providers installed in this profile.',
+      },
       {
         key: 'maxInputChars',
         label: 'Maximum draft length',
@@ -441,8 +469,11 @@ window.__ModuleLoader__.load({
       '.pi-cfg-textarea{font:inherit;font-size:12px;padding:5px 8px;border-radius:6px;min-height:76px;width:100%;',
       'box-sizing:border-box;resize:vertical;',
       'border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);}',
-      '.pi-cfg-input:focus-visible,.pi-cfg-textarea:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px;}',
-      '.pi-cfg-input:disabled,.pi-cfg-textarea:disabled{opacity:0.6;cursor:default;}',
+      '.pi-cfg-select{font:inherit;font-size:12px;padding:5px 8px;border-radius:6px;max-width:340px;width:100%;',
+      'box-sizing:border-box;',
+      'border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);}',
+      '.pi-cfg-input:focus-visible,.pi-cfg-textarea:focus-visible,.pi-cfg-select:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px;}',
+      '.pi-cfg-input:disabled,.pi-cfg-textarea:disabled,.pi-cfg-select:disabled{opacity:0.6;cursor:default;}',
       '.pi-cfg-hint{font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);}',
       '.pi-cfg-note{font-size:12px;line-height:1.45;margin:0;color:var(--dsw-alias-label-secondary);}',
       '.pi-cfg-note[data-tone="success"]{color:var(--dsw-alias-state-success-primary);}',
@@ -470,7 +501,10 @@ window.__ModuleLoader__.load({
     function summaryText(state) {
       const value = state === undefined || state === null ? undefined : state.value
       if (value === undefined || value === null) return 'Settings'
-      return `temperature ${field(value.temperature)} \u00b7 max ${field(value.maxTokens)} tokens \u00b7 timeout ${field(value.timeoutMs)} ms`
+      const pinned = field(value.modelMode) === 'static'
+        ? `${field(value[MODEL_KEYS.provider])}/${field(value[MODEL_KEYS.model])}`
+        : 'Auto'
+      return `model ${pinned} \u00b7 temperature ${field(value.temperature)} \u00b7 max ${field(value.maxTokens)} tokens \u00b7 timeout ${field(value.timeoutMs)} ms`
     }
 
     /**
@@ -496,6 +530,35 @@ window.__ModuleLoader__.load({
       const [draft, setDraft] = React.useState(null)
       const [saving, setSaving] = React.useState(false)
       const [notice, setNotice] = React.useState('')
+      // The model list comes from the Host: `llm.listModels` is not a remote
+      // service, so only the Host half can read it. Fetched once per page mount,
+      // with a retry, because an empty list would otherwise look like an empty profile.
+      const [catalog, setCatalog] = React.useState({ status: 'loading', models: [], message: '' })
+      const loadModels = React.useCallback(async () => {
+        setCatalog({ status: 'loading', models: [], message: '' })
+        try {
+          const answer = await fetch(MODELS_ROUTE)
+          const body = await answer.json().catch(() => null)
+          if (!answer.ok || body === null || body.ok !== true || !Array.isArray(body.models)) {
+            setCatalog({
+              status: 'failed',
+              models: [],
+              message: body !== null && typeof body.message === 'string' ? body.message : 'The Host did not return a model list.',
+            })
+            return
+          }
+          setCatalog({ status: 'ready', models: body.models, message: '' })
+        } catch (error) {
+          setCatalog({
+            status: 'failed',
+            models: [],
+            message: error instanceof Error && error.message !== '' ? error.message : String(error),
+          })
+        }
+      }, [])
+      React.useEffect(() => {
+        if (view === 'page') void loadModels()
+      }, [view, loadModels])
 
       if (view === 'summary') return h('span', null, summaryText(state))
 
@@ -511,7 +574,39 @@ window.__ModuleLoader__.load({
 
       const current = draft === null ? value : draft
       const writable = state.writable === true
+      // The provider half is compared too: choosing the same model id under a
+      // different provider changes the pair without changing `staticModel`.
       const dirty = KNOBS.some((knob) => field(current[knob.key]) !== field(value[knob.key]))
+        || field(current[MODEL_KEYS.provider]) !== field(value[MODEL_KEYS.provider])
+
+      /**
+       * The visible value of the model picker for one pair of stored keys.
+       * @param {object} pair - a config-shaped object holding the two model keys.
+       * @returns {string} `provider/model`, or empty when either half is missing.
+       */
+      const modelValue = (pair) => {
+        const provider = field(pair[MODEL_KEYS.provider])
+        const model = field(pair[MODEL_KEYS.model])
+        return provider === '' || model === '' ? '' : `${provider}/${model}`
+      }
+
+      /** Look up the pair behind an option value, so no id is ever re-parsed. */
+      const byKey = new Map()
+      /** Providers in catalog order, each with its models. */
+      const groups = []
+      const groupIndex = new Map()
+      for (const model of catalog.models) {
+        if (model === null || typeof model !== 'object' || typeof model.id !== 'string' || typeof model.provider !== 'string') continue
+        const key = `${model.provider}/${model.id}`
+        byKey.set(key, model)
+        let group = groupIndex.get(model.provider)
+        if (group === undefined) {
+          group = { id: model.provider, name: typeof model.providerName === 'string' && model.providerName !== '' ? model.providerName : model.provider, models: [] }
+          groupIndex.set(model.provider, group)
+          groups.push(group)
+        }
+        group.models.push({ value: key, label: typeof model.name === 'string' && model.name !== '' && model.name !== model.id ? `${model.name} (${model.id})` : model.id })
+      }
 
       /**
        * Validate every field, then write them as one change against the revision
@@ -520,8 +615,20 @@ window.__ModuleLoader__.load({
        */
       async function save() {
         if (saving || !dirty) return
+        if (field(current.modelMode) === 'static' && modelValue(current) === '') {
+          setNotice('Choose a model for Static first, or set Model back to Auto.')
+          return
+        }
         const ops = []
         for (const knob of KNOBS) {
+          if (knob.type === 'model') {
+            // One visible choice, two stored keys: the provider route belongs to the pair.
+            ops.push(
+              { op: 'set', path: [MODEL_KEYS.provider], value: typeof current[MODEL_KEYS.provider] === 'string' ? current[MODEL_KEYS.provider] : '' },
+              { op: 'set', path: [MODEL_KEYS.model], value: typeof current[MODEL_KEYS.model] === 'string' ? current[MODEL_KEYS.model] : '' },
+            )
+            continue
+          }
           const entered = field(current[knob.key])
           if (knob.type === 'number') {
             const parsed = Number(entered)
@@ -556,36 +663,108 @@ window.__ModuleLoader__.load({
         h('style', { key: 'style' }, CONFIG_CSS),
         h('p', { className: 'pi-cfg-note' },
           'Every value is validated on save and clamped on read, and applies to the next rewrite without restarting the plugin.'),
-        ...KNOBS.map((knob) => h('div', { key: knob.key, className: 'pi-cfg-field' },
-          h('label', { className: 'pi-cfg-label', htmlFor: `pi-cfg-${knob.key}` }, knob.label),
-          knob.type === 'number'
-            ? h('input', {
-              id: `pi-cfg-${knob.key}`,
+        ...KNOBS.map((knob) => {
+          const id = `pi-cfg-${knob.key}`
+          const locked = !writable || saving
+          // The model picker only means something while the mode is Static.
+          const dormant = knob.type === 'model' && field(current.modelMode) !== 'static'
+          let control
+          if (knob.type === 'number') {
+            control = h('input', {
+              id,
               className: 'pi-cfg-input',
               type: 'number',
               min: knob.min,
               max: knob.max,
               step: knob.step,
               value: field(current[knob.key]),
-              disabled: !writable || saving,
+              disabled: locked,
               onChange: (event) => {
                 const raw = event.target.value
                 setDraft({ ...current, [knob.key]: raw === '' ? '' : Number(raw) })
                 setNotice('')
               },
             })
-            : h('textarea', {
-              id: `pi-cfg-${knob.key}`,
-              className: 'pi-cfg-textarea',
-              rows: 4,
+          } else if (knob.type === 'select') {
+            control = h('select', {
+              id,
+              className: 'pi-cfg-select',
               value: field(current[knob.key]),
-              disabled: !writable || saving,
+              disabled: locked,
               onChange: (event) => {
                 setDraft({ ...current, [knob.key]: event.target.value })
                 setNotice('')
               },
-            }),
-          h('span', { className: 'pi-cfg-hint' }, knob.hint))),
+            }, ...knob.options.map((option) => h('option', { key: option.value, value: option.value }, option.label)))
+          } else if (knob.type === 'model') {
+            const pinned = modelValue(current)
+            const options = [h('option', {
+              key: 'none',
+              value: '',
+            }, dormant
+              ? 'Not used while Model is Auto'
+              : catalog.status === 'loading'
+                ? 'Loading models\u2026'
+                : pinned === ''
+                  ? 'Choose a model'
+                  : 'Do not pin a model')]
+            // A pair this profile no longer offers stays visible rather than being
+            // silently reset, so what the user saved is what they see.
+            if (pinned !== '' && !byKey.has(pinned)) {
+              options.push(h('option', { key: 'orphan', value: pinned }, `${pinned} \u2014 no longer offered here`))
+            }
+            for (const group of groups) {
+              options.push(h('optgroup', { key: group.id, label: group.name },
+                ...group.models.map((entry) => h('option', { key: entry.value, value: entry.value }, entry.label))))
+            }
+            control = h('select', {
+              id,
+              className: 'pi-cfg-select',
+              value: pinned,
+              disabled: locked || dormant || catalog.status === 'loading',
+              onChange: (event) => {
+                const picked = byKey.get(event.target.value)
+                setDraft({
+                  ...current,
+                  [MODEL_KEYS.provider]: picked === undefined ? '' : picked.provider,
+                  [MODEL_KEYS.model]: picked === undefined ? '' : picked.id,
+                })
+                setNotice('')
+              },
+            }, ...options)
+          } else {
+            control = h('textarea', {
+              id,
+              className: 'pi-cfg-textarea',
+              rows: 4,
+              value: field(current[knob.key]),
+              disabled: locked,
+              onChange: (event) => {
+                setDraft({ ...current, [knob.key]: event.target.value })
+                setNotice('')
+              },
+            })
+          }
+
+          const extras = []
+          if (knob.type === 'model' && catalog.status === 'failed') {
+            extras.push(h('span', { key: 'catalog-error', className: 'pi-cfg-note', 'data-tone': 'error' }, catalog.message))
+            extras.push(h('button', {
+              key: 'catalog-retry',
+              type: 'button',
+              className: 'pi-cfg-save',
+              onClick: () => {
+                void loadModels()
+              },
+            }, 'Try again'))
+          }
+
+          return h('div', { key: knob.key, className: 'pi-cfg-field' },
+            h('label', { className: 'pi-cfg-label', htmlFor: id }, knob.label),
+            control,
+            h('span', { className: 'pi-cfg-hint' }, knob.hint),
+            ...extras)
+        }),
         notice === ''
           ? null
           : h('p', {

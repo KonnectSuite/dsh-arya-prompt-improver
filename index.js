@@ -22,6 +22,13 @@ import { normalizeSettings } from './config.js'
 export const ROUTE = '/api/prompt-improver.rewrite'
 
 /**
+ * The route the Configure page calls for the list a Static model is picked from.
+ * `llm.listModels` is not a remote service, so the browser cannot call it itself
+ * and the Host has to flatten it here.
+ */
+export const MODELS_ROUTE = '/api/prompt-improver.models'
+
+/**
  * The row's config schema and the settings readers live in `./config.js`; they
  * are re-exported here so the published surface stays a superset of 1.0.0.
  */
@@ -56,12 +63,32 @@ function budgetSignal(parent, timeoutMs) {
 }
 
 /**
- * Resolve the provider/model pair for one rewrite.
+ * The fixed model the row asks for, when it asks for one. A static route carries
+ * no `reasoningEffort`: the chosen provider decides its own default, which is
+ * what a user who pinned a model expects.
+ * @param {{ modelMode?: string, staticProvider?: string, staticModel?: string } | undefined} settings - normalized settings.
+ * @returns {{ provider: string, model: string } | null} the pinned route, or null to follow the chat.
+ */
+function staticRoute(settings) {
+  if (settings === null || settings === undefined || settings.modelMode !== 'static') return null
+  const provider = typeof settings.staticProvider === 'string' ? settings.staticProvider.trim() : ''
+  const model = typeof settings.staticModel === 'string' ? settings.staticModel.trim() : ''
+  if (provider === '' || model === '') return null
+  return { provider, model }
+}
+
+/**
+ * Resolve the provider/model pair for one rewrite. A row pinned to Static wins
+ * over both the composer's selection and whatever route the request carries, so
+ * the plugin keeps using its own model while the chat moves on to another.
  * @param {{ provider?: unknown, model?: unknown, reasoningEffort?: unknown }} payload - request body.
  * @param {() => ({ provider?: unknown, model?: unknown, reasoningEffort?: unknown } | null)} getSelection - default route reader.
+ * @param {{ modelMode?: string, staticProvider?: string, staticModel?: string } | undefined} [settings] - normalized settings; absent means Auto.
  * @returns {{ provider: string, model: string, reasoningEffort?: string } | null} the route, or null when unknown.
  */
-export function resolveRoute(payload, getSelection) {
+export function resolveRoute(payload, getSelection, settings) {
+  const pinned = staticRoute(settings)
+  if (pinned !== null) return pinned
   const provider = typeof payload.provider === 'string' ? payload.provider.trim() : ''
   const model = typeof payload.model === 'string' ? payload.model.trim() : ''
   const requested = typeof payload.reasoningEffort === 'string' ? payload.reasoningEffort.trim() : ''
@@ -151,12 +178,29 @@ export function createHandler(options) {
       return json({ ok: false, code: 'no_llm', message: 'This profile has no model service.' }, 503)
     }
 
-    const route = resolveRoute(payload, () => {
-      const selected = getSelection()
-      return selected === null || typeof selected !== 'object' ? null : selected
-    })
+    const route = resolveRoute(
+      payload,
+      () => {
+        const selected = getSelection()
+        return selected === null || typeof selected !== 'object' ? null : selected
+      },
+      settings,
+    )
     if (route === null) {
       return json({ ok: false, code: 'no_model', message: 'Pick a model in the composer first.' }, 409)
+    }
+    // A pinned provider that has since been removed would otherwise fail with an
+    // adapter error naming nothing the user can act on.
+    if (
+      settings.modelMode === 'static' &&
+      typeof llm.listProviders === 'function' &&
+      !llm.listProviders().some((info) => info !== null && info.id === route.provider)
+    ) {
+      return json({
+        ok: false,
+        code: 'unknown_provider',
+        message: `The model provider "${route.provider}" is not installed in this profile. Choose another model on the plugin's settings page, or switch Model back to Auto.`,
+      }, 409)
     }
 
     const signal = budgetSignal(request.signal, settings.timeoutMs)
@@ -212,6 +256,55 @@ export function createHandler(options) {
 }
 
 /**
+ * Build the handler that answers the Configure page with every model this
+ * profile can route to. Providers are asked one at a time and a provider that
+ * throws is skipped: one unresponsive endpoint must not empty the list the user
+ * needs in order to fix their setting.
+ * @param {{ getLlm: () => unknown }} options - service readers.
+ * @returns {(request: Request) => Promise<Response>} the handler.
+ */
+export function createModelLister(options) {
+  const getLlm = options.getLlm
+
+  return async function handle(request) {
+    if (request.method !== 'GET') {
+      return json({ ok: false, code: 'method_not_allowed', message: 'GET only.' }, 405)
+    }
+
+    const llm = getLlm()
+    if (llm === null || llm === undefined || typeof llm.listProviders !== 'function') {
+      return json({ ok: false, code: 'no_llm', message: 'This profile has no model service.' }, 503)
+    }
+
+    const providers = []
+    const models = []
+    for (const info of llm.listProviders()) {
+      if (info === null || typeof info !== 'object' || typeof info.id !== 'string' || info.id === '') continue
+      const providerName = typeof info.name === 'string' && info.name.trim() !== '' ? info.name.trim() : info.id
+      providers.push({ id: info.id, name: providerName })
+      if (typeof llm.listModels !== 'function') continue
+      let advertised
+      try {
+        advertised = await llm.listModels(info.id)
+      } catch {
+        continue
+      }
+      for (const model of Array.isArray(advertised) ? advertised : []) {
+        if (model === null || typeof model !== 'object' || typeof model.id !== 'string' || model.id === '') continue
+        models.push({
+          provider: info.id,
+          providerName,
+          id: model.id,
+          name: typeof model.name === 'string' && model.name.trim() !== '' ? model.name.trim() : model.id,
+        })
+      }
+    }
+
+    return json({ ok: true, providers, models })
+  }
+}
+
+/**
  * Mount the Host half.
  * @param {import('@deepseek-ai/cordis').Context} ctx - plugin context.
  * @param {unknown} [config] - the row's config.
@@ -220,9 +313,10 @@ export function apply(ctx, config) {
   // `config` is handed over as a reader, not a snapshot. Nothing is cached per
   // config here, so the `loader/volatile-update` event needs no listener: the
   // next request simply resolves the values the loader just committed.
+  const getLlm = () => (typeof ctx.get === 'function' ? ctx.get('llm', false) ?? null : null)
   const handler = createHandler({
     getSettings: () => config,
-    getLlm: () => (typeof ctx.get === 'function' ? ctx.get('llm', false) ?? null : null),
+    getLlm,
     getSelection: () => {
       if (typeof ctx.get !== 'function') return null
       const service = ctx.get('agentDefaultModel', false)
@@ -240,5 +334,12 @@ export function apply(ctx, config) {
     methods: ['POST'],
     requestBody: 'buffered',
     fetch: handler,
+  }))
+
+  const listModels = createModelLister({ getLlm })
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: MODELS_ROUTE,
+    methods: ['GET'],
+    fetch: listModels,
   }))
 }

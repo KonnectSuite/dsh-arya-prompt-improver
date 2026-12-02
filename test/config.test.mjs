@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { BOUNDS, Config, DEFAULTS, MAX_EXTRA_INSTRUCTIONS, normalizeSettings } from '../config.js'
+import { MODELS_ROUTE } from '../index.js'
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const CLIENT = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
@@ -36,20 +37,10 @@ function annotated() {
 test('an empty row is accepted and every setting falls back to its default', () => {
   const result = validate({})
   assert.equal(result.issues, undefined)
-  assert.deepEqual(Object.keys(result.value).sort(), [
-    'extraInstructions',
-    'maxInputChars',
-    'maxTokens',
-    'temperature',
-    'timeoutMs',
-  ])
-  assert.deepEqual(normalizeSettings({}), {
-    maxInputChars: DEFAULTS.maxInputChars,
-    maxTokens: DEFAULTS.maxTokens,
-    temperature: DEFAULTS.temperature,
-    timeoutMs: DEFAULTS.timeoutMs,
-    extraInstructions: DEFAULTS.extraInstructions,
-  })
+  // The schema and `DEFAULTS` must describe the same surface: a setting added to
+  // one and not the other is invisible to the form or unsaved by it.
+  assert.deepEqual(Object.keys(result.value).sort(), Object.keys(DEFAULTS).sort())
+  assert.deepEqual(normalizeSettings({}), { ...DEFAULTS })
 })
 
 test('the form rejects a value outside its bounds instead of storing it', () => {
@@ -106,6 +97,9 @@ test('a volatile reference is resolved on every read', () => {
 test('a hand-edited or stale config is clamped rather than trusted', () => {
   const clamped = normalizeSettings({ maxInputChars: 999999, maxTokens: 0, temperature: 5, timeoutMs: 1 })
   assert.deepEqual(clamped, {
+    modelMode: DEFAULTS.modelMode,
+    staticProvider: '',
+    staticModel: '',
     maxInputChars: BOUNDS.maxInputChars.max,
     maxTokens: BOUNDS.maxTokens.min,
     temperature: BOUNDS.temperature.max,
@@ -118,6 +112,19 @@ test('a hand-edited or stale config is clamped rather than trusted', () => {
   )
   assert.deepEqual(normalizeSettings(undefined), normalizeSettings({}))
   assert.deepEqual(normalizeSettings('nonsense'), normalizeSettings({}))
+})
+
+test('a model mode or pair that cannot be honoured falls back to following the chat', () => {
+  // A row that names Static without a complete pair must not silently rewrite with
+  // an undefined route, and a typo in a hand-edited row must not disable the plugin.
+  assert.equal(normalizeSettings({ modelMode: 'static' }).modelMode, 'auto')
+  assert.equal(normalizeSettings({ modelMode: 'always' }).modelMode, DEFAULTS.modelMode)
+  assert.equal(normalizeSettings({ modelMode: 7 }).modelMode, DEFAULTS.modelMode)
+  assert.equal(normalizeSettings({ modelMode: { get: () => 'static' }, staticProvider: ' openai ', staticModel: ' gpt-4o ' }).modelMode, 'static')
+  const pinned = normalizeSettings({ modelMode: 'static', staticProvider: 'openai', staticModel: 'gpt-4o' })
+  assert.deepEqual([pinned.staticProvider, pinned.staticModel], ['openai', 'gpt-4o'])
+  assert.equal(normalizeSettings({ staticProvider: 42, staticModel: null }).staticModel, '')
+  assert.ok(validate({ modelMode: 'always' }).issues !== undefined, 'the schema accepted an unknown model mode')
 })
 
 test('extra instructions are trimmed and capped, whatever the row holds', () => {
@@ -135,9 +142,14 @@ test('the browser half claims this package row\'s Configure seat', () => {
 })
 
 test('the page draws every knob, with bounds that agree with the schema', () => {
+  // Every stored setting has to be reachable from the page. The model pair is one
+  // visible control that writes two keys, so it is checked as a pair rather than
+  // demanding a field per key.
   for (const key of Object.keys(DEFAULTS)) {
-    assert.ok(CLIENT.includes(`key: '${key}'`), `client.js renders no field for ${key}`)
+    assert.ok(CLIENT.includes(`'${key}'`), `client.js never mentions ${key}`)
   }
+  assert.ok(CLIENT.includes("key: 'modelMode'"), 'client.js draws no Model control')
+  assert.ok(CLIENT.includes("key: 'staticModel'"), 'client.js draws no static model picker')
   for (const [key, bounds] of Object.entries(BOUNDS)) {
     const start = CLIENT.indexOf(`key: '${key}'`)
     assert.ok(start >= 0, `client.js renders no field for ${key}`)
@@ -145,4 +157,12 @@ test('the page draws every knob, with bounds that agree with the schema', () => 
     assert.ok(entry.includes(`min: ${bounds.min}`), `${key}: the field min does not match BOUNDS`)
     assert.ok(entry.includes(`max: ${bounds.max}`), `${key}: the field max does not match BOUNDS`)
   }
+})
+
+test('the browser half asks the Host for models instead of guessing them', () => {
+  // `llm.listModels` is not a remote service, so only the Host half can read it.
+  // A client that invents the path, or the server one that registers it, drifting
+  // would leave the picker permanently empty rather than failing loudly.
+  assert.equal(MODELS_ROUTE, '/api/prompt-improver.models')
+  assert.ok(CLIENT.includes("'api/prompt-improver.models'"), 'client.js does not fetch the model list route')
 })

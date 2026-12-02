@@ -22,12 +22,18 @@ import z from '@deepseek-ai/schemastery'
 
 /** What the plugin does when the row says nothing. */
 export const DEFAULTS = Object.freeze({
+  modelMode: 'auto',
+  staticProvider: '',
+  staticModel: '',
   maxInputChars: 20000,
   maxTokens: 1600,
   temperature: 0.2,
   timeoutMs: 60000,
   extraInstructions: '',
 })
+
+/** The only accepted values for `modelMode`. */
+export const MODEL_MODES = Object.freeze(['auto', 'static'])
 
 /** Hard limits the form and the runtime clamp both honour. */
 export const BOUNDS = Object.freeze({
@@ -44,6 +50,27 @@ export const MAX_EXTRA_INSTRUCTIONS = 4000
  * The row's config schema. Rendered as the plugin's Configure page.
  */
 export const Config = z.object({
+  modelMode: z
+    .union([z.const('auto'), z.const('static')])
+    .default(DEFAULTS.modelMode)
+    .volatile()
+    .description(
+      'Which model does the rewrite. Auto follows whatever the chat composer has selected; Static always uses the model chosen below, whatever the chat is set to.',
+    ),
+  staticProvider: z
+    .string()
+    .default(DEFAULTS.staticProvider)
+    .volatile()
+    .description(
+      'Provider route of the static model. Written together with the model by the Configure page; leave both empty to follow the chat.',
+    ),
+  staticModel: z
+    .string()
+    .default(DEFAULTS.staticModel)
+    .volatile()
+    .description(
+      'Model id used when the mode is Static. Ignored in Auto mode, where the composer selection decides.',
+    ),
   maxInputChars: z
     .number()
     .step(1)
@@ -120,18 +147,38 @@ function numberSetting(input, fallback, bounds) {
  * Resolve a row config into the settings one request should use. Handles both
  * volatile references and plain objects, so a hand-edited patch, an older host,
  * and the test suite all keep working. Values outside `BOUNDS` are clamped
- * rather than trusted.
+ * rather than trusted, a `modelMode` that is neither of `MODEL_MODES` falls back
+ * to `auto`, and `static` is demoted to `auto` unless both halves of the pinned
+ * pair are present — the safe answer in every doubtful case is to follow the chat.
  * @param {unknown} config - the plugin row's config.
- * @returns {{ maxInputChars: number, maxTokens: number, temperature: number, timeoutMs: number, extraInstructions: string }} settings.
+ * @returns {{ modelMode: string, staticProvider: string, staticModel: string, maxInputChars: number, maxTokens: number, temperature: number, timeoutMs: number, extraInstructions: string }} settings.
  */
 export function normalizeSettings(config) {
   const input = config !== null && typeof config === 'object' ? config : {}
   const extra = read(input.extraInstructions, '')
+  const staticProvider = textSetting(read(input.staticProvider, ''))
+  const staticModel = textSetting(read(input.staticModel, ''))
+  const mode = read(input.modelMode, DEFAULTS.modelMode)
   return {
+    // Static is only a real choice when the pair is complete; anything else follows
+    // the chat. Deciding it here means no consumer has to guard the half-filled case.
+    modelMode: MODEL_MODES.includes(mode) && staticProvider !== '' && staticModel !== '' ? mode : DEFAULTS.modelMode,
+    staticProvider,
+    staticModel,
     maxInputChars: Math.trunc(numberSetting(input.maxInputChars, DEFAULTS.maxInputChars, BOUNDS.maxInputChars)),
     maxTokens: Math.trunc(numberSetting(input.maxTokens, DEFAULTS.maxTokens, BOUNDS.maxTokens)),
     temperature: numberSetting(input.temperature, DEFAULTS.temperature, BOUNDS.temperature),
     timeoutMs: Math.trunc(numberSetting(input.timeoutMs, DEFAULTS.timeoutMs, BOUNDS.timeoutMs)),
     extraInstructions: typeof extra === 'string' ? extra.trim().slice(0, MAX_EXTRA_INSTRUCTIONS) : '',
   }
+}
+
+/**
+ * A model id or provider route as the plugin should hold it: trimmed, empty when
+ * it is not a usable string. No length cap — the Host owns the vocabulary here.
+ * @param {unknown} value - the resolved field value.
+ * @returns {string} the cleaned identifier.
+ */
+function textSetting(value) {
+  return typeof value === 'string' ? value.trim() : ''
 }

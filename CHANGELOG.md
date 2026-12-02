@@ -11,21 +11,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- A settings page for the plugin row: **Plugin Manager → Prompt Improver → Configure** shows all five
-  knobs — `maxInputChars`, `maxTokens`, `temperature`, `timeoutMs`, `extraInstructions` — each with a
-  description of what turning it does, validated on save. `config.js` exports the `Config` schema and
-  `client.js` claims the row's seat in the `plugins.row.config` slot; before this release the row had
-  neither, and the only way to change a value was to hand-edit `cordis.patch.yml`.
+- A settings page for the plugin row: **Plugin Manager → Prompt Improver → Configure** shows every
+  setting — `modelMode`, `staticProvider`, `staticModel`, `maxInputChars`, `maxTokens`, `temperature`,
+  `timeoutMs`, `extraInstructions` — each with a description of what turning it does, validated on save.
+  `config.js` exports the `Config` schema and `client.js` claims the row's seat in the
+  `plugins.row.config` slot; before this release the row had neither, and the only way to change a value
+  was to hand-edit `cordis.patch.yml`.
+- A **Model** setting: *Auto* follows whatever model the chat composer has selected, *Static* pins one
+  model for every rewrite. The picker lists the providers and models this profile can actually route to —
+  the Host half exposes them over `/api/prompt-improver.models`, because `llm.listProviders` /
+  `llm.listModels` are not services the browser can call. A pinned provider that is no longer installed
+  fails the rewrite with HTTP 409 naming it, rather than an opaque adapter error.
 - Every knob is `volatile`, so it applies to the **next** rewrite without restarting the app or
   remounting the route. Previously settings were normalized once when the handler was built, so a change
   could not take effect until the plugin was remounted.
 - `config.js` owns defaults, bounds and the clamping readers; the schema and the runtime clamp read the
   same table.
-- Eleven more unit tests (29 total) covering the schema, volatile references, bounds, the Configure
-  page's wiring, and two regressions: a knob moved after the handler was built still applies, and
-  `temperature: 0` reaches the model instead of being replaced by the default.
+- Seventeen more unit tests (36 total) covering the schema, volatile references, bounds, the Configure
+  page's wiring, the pinned-model route (including *Static* with a half-filled pair and a provider that
+  has gone away), the model list flattening providers that fail to answer, and two regressions: a knob
+  moved after the handler was built still applies, and `temperature: 0` reaches the model instead of
+  being replaced by the default.
 
 ### Changed
+
+- `resolveRoute` takes the row's settings as a third argument so a pinned model can win over the request
+  body and the chat's selection. The argument is optional, so existing callers are unaffected.
 
 - Relicensed from `UNLICENSED` to the MIT License; added a `LICENSE` file.
 - `normalizeSettings`, `DEFAULTS` and the new `Config` are re-exported from `index.js`, so the published

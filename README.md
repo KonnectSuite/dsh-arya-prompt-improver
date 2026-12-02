@@ -100,21 +100,34 @@ the plugin.
 
 ## Configuration
 
-The plugin has a settings page: **Plugin Manager → Prompt Improver → Configure** shows the five knobs
+The plugin has a settings page: **Plugin Manager → Prompt Improver → Configure** shows the settings
 below, each with a description of what turning it does. Values are validated on save — an out-of-range
 number is refused rather than stored — and every field is *volatile*, so moving a knob applies to the
 next rewrite without restarting the app or remounting the route.
+
+**Model** is the one control with two keys behind it. Auto follows whatever the chat composer has
+selected; Static pins one model for every rewrite, and the picker lists exactly what this profile can
+route to — the plugin asks the Host for its providers and models rather than keeping a list of its own.
+A pinned provider that is later uninstalled fails the rewrite with a message naming it instead of an
+opaque adapter error.
 
 Defaults and bounds live in `config.js` (`DEFAULTS`, `BOUNDS`), and both the schema and the runtime
 clamp read that one table, so the form and the code cannot drift apart.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `modelMode` | `"auto"` | `auto` \| `static` | Whether the rewrite follows the chat's model or the pinned one below. |
+| `staticProvider` | `""` | provider id | Provider of the pinned model. Written together with `staticModel`; empty means follow the chat. |
+| `staticModel` | `""` | model id | Model used when `modelMode` is `static`. Ignored while it is `auto`. |
 | `maxInputChars` | `20000` | 1–200000 | Longest accepted draft (HTTP 413 beyond it). |
 | `maxTokens` | `1600` | 64–16000 | Completion budget for the rewrite. |
 | `temperature` | `0.2` | 0–2 | Sampling temperature; low by design, this is an editing task. `0` is honoured, not swapped for the default. |
 | `timeoutMs` | `60000` | 1000–600000 | Request deadline (HTTP 504 beyond it). |
 | `extraInstructions` | `""` | up to 4000 chars | House-style line appended to the rewrite instructions, e.g. tone, spelling, or a required output shape. |
+
+`staticProvider` and `staticModel` are stored as a pair but written as two values, so a model id
+containing a slash survives; a `static` mode with either half missing is demoted to `auto` on read
+rather than guessed at.
 
 Hand-editing still works: a `config` block on the plugin's row in the profile's `cordis.patch.yml`
 overrides these per profile, and is what a git-installed row starts with.
@@ -123,6 +136,9 @@ overrides these per profile, and is what a git-installed row starts with.
 - id: prompt-improver
   name: "@aryacode/dsh-arya-prompt-improver"
   config:
+    modelMode: static
+    staticProvider: deepseek
+    staticModel: deepseek-chat
     timeoutMs: 60000
     extraInstructions: Prefer British spelling.
 ```
@@ -154,14 +170,14 @@ composer draft ──► Client half (client.js) ──POST /api/prompt-improver
   handler.
 
 Status codes returned by the route: `400` malformed or empty draft, `405` non-POST, `409` no model
-selected, `413` draft too long, `502` provider failure, `503` no LLM service, `504` timeout.
+selected or a pinned provider that is no longer installed, `413` draft too long, `502` provider failure, `503` no LLM service, `504` timeout.
 
 ## Development
 
 ```bash
 npm ci            # installs the schema library the tests resolve
 npm run check     # syntax-check the four modules
-npm test          # 29 unit tests (node:test)
+npm test          # 36 unit tests (node:test)
 npm pack --dry-run   # inspect exactly what would be published
 ```
 

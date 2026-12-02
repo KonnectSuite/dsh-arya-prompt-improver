@@ -9,7 +9,7 @@ that are easy to break and hard to notice.
 git clone <this repository>
 cd prompt-improver
 npm ci            # installs the schema library the tests need (see rule 2)
-npm test          # 29 unit tests
+npm test          # 36 unit tests
 npm run check     # syntax-check the four runtime modules
 ```
 
@@ -32,7 +32,9 @@ refuses*, it belongs in `index.js` (server-side reason) or the `canRun` rule in 
 new **knob** goes in `config.js` — add it to `DEFAULTS` and `BOUNDS` there, give it `.default(...)`,
 `.volatile()` and a user-facing `.description(...)`, read it through `normalizeSettings`, and draw it in
 `client.js`'s `KNOBS` list (rule 7). A knob that is not `.volatile()` would need the plugin remounted to
-take effect, and `test/config.test.mjs` fails if one is dropped.
+take effect, and `test/config.test.mjs` fails if one is dropped. One control may write two keys — the
+pinned model is stored as `staticProvider` + `staticModel` rather than a `provider/model` string, because
+a model id can contain a slash and nothing here parses a stored value back apart (rule 8).
 
 ## Rules
 
@@ -62,6 +64,13 @@ take effect, and `test/config.test.mjs` fails if one is dropped.
    renders no form of its own. Inside the page, look the form up by the **row id alone** — the seat key
    carries the package and the Host's form lookup does not, so asking with the full key finds nothing and
    fails quietly. `test/config.test.mjs` pins both halves.
+8. **Never store a composite value.** A pinned model is two keys, not `"provider/model"`, because a model id
+   may itself contain a slash, and the pair is reassembled only for display. Anything the user picks is
+   resolved through a lookup built in the same render, never parsed back out of what was stored.
+9. **The model vocabulary belongs to the Host.** `llm.listProviders` / `llm.listModels` are not remote
+   services, so the browser half cannot call them: it asks the Host over `MODELS_ROUTE`. Keep a provider
+   that fails to answer listed with no models under it — the user needs to see it exists in order to
+   understand why the picker is empty.
 
 ## Tests
 
