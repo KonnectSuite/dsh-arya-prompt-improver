@@ -1,3 +1,3 @@
-﻿- insert:
+- insert:
     - id: prompt-improver
       name: '@aryacode/dsh-arya-prompt-improver'
