@@ -7,6 +7,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.0.2] — 2026-12-16
+
+### Fixed
+
+- **The bundle loads on AryaCode 0.3.0-rc.2.** `cordis.patch.yml` carried a UTF-8 byte-order
+  mark; the 0.3.0 YAML parser failed on it with `Unexpected scalar at node end` and the row never
+  registered. The BOM is gone.
+
+### Changed
+
+- `engines.dsh` now reads `>=0.2.1 <0.4.0 || ^0.3.0-rc.2` and the `@deepseek-ai/cordis` peer widened
+  from `~4.0.4` to `>=4.0.4 <5.0.0`, so the plugin is offered on a 0.3.0 host.
+- README.md follows the standard shape: what it does, screenshots, requirements, install from the
+  plugin index or the Git spec, usage, configuration, development. No behaviour changed.
+
 ## [1.0.1] — 2026-12-01
 
 ### Added
