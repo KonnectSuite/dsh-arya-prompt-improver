@@ -1,6 +1,6 @@
 {
   "name": "@aryacode/dsh-arya-prompt-improver",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "DeepSeek Harness composer button that rewrites your draft into a clearer, more detailed prompt before you send it, with one-click undo and adjustable settings.",
   "type": "module",
   "exports": {
@@ -45,7 +45,7 @@
   },
   "engines": {
     "node": ">=20",
-    "dsh": ">=0.2.1 <0.4.0 || ^0.3.0-rc.2"
+    "dsh": ">=0.2.1 <0.4.0 || ^0.3.0-rc.2 || ^0.4.0-rc.2"
   },
   "scripts": {
     "test": "node --test",

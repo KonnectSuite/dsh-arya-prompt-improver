@@ -1,8 +1,8 @@
 # Prompt Improver
 
-[![Version](https://img.shields.io/badge/version-1.0.2-informational.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.1.0-informational.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![DSH 0.3.0-rc.2](https://img.shields.io/badge/DSH-0.3.0--rc.2-6b4fbb.svg)
+![DSH 0.4.0-rc.2](https://img.shields.io/badge/DSH-0.4.0--rc.2-6b4fbb.svg)
 
 A DeepSeek Harness / AryaCode plugin that adds one button to the chat composer: it takes the
 rough draft in the box, hands it to your configured model, and replaces it with a clearer, more
@@ -15,6 +15,9 @@ detailed prompt - without leaving the chat box, and with one-click undo.
 - **One-click undo.** An undo arrow beside the button puts your original wording back.
 - **Uses your own model.** The rewrite goes to the model configured in the plugin's model picker
   (by default the model you already chat with); no separate provider is needed.
+- **Uses current chat context when available.** A bounded excerpt of recent user/assistant messages and
+  the current working directory helps the rewrite stay relevant. System prompts, tool output, reasoning,
+  and attachments are not included; if the live session is unavailable, the draft is improved on its own.
 - **Shows what it changed.** The rewritten text stays an ordinary editable draft until you send
   it.
 - **Tidy output.** Wrapping code fences, one pair of wrapping quotes, and a leading meta line are
@@ -48,7 +51,7 @@ Please fix the CSV export in this project. It is slow on large files and sometim
 
 | Component | Requirement |
 | --- | --- |
-| Host | DSH / AryaCode `>=0.2.1 <0.4.0 \|\| ^0.3.0-rc.2` (verified on AryaCode 0.3.0-rc.2) |
+| Host | DSH / AryaCode `>=0.2.1 <0.4.0 \|\| ^0.3.0-rc.2 \|\| ^0.4.0-rc.2` (supports AryaCode 0.4.0-rc.2) |
 | Node.js | `>=20` |
 | Host-provided peers | `@deepseek-ai/cordis` `>=4.0.4 <5.0.0`, `@deepseek-ai/schemastery` `>=3.18.4 <4` |
 
@@ -69,7 +72,7 @@ Please fix the CSV export in this project. It is slow on large files and sometim
 
 1. Open **Plugins -> Installed** and install a plugin from a Git spec.
 2. Enter `github:KonnectSuite/dsh-arya-prompt-improver` (default branch) or pin a release tag:
-   `github:KonnectSuite/dsh-arya-prompt-improver#v1.0.2`.
+   `github:KonnectSuite/dsh-arya-prompt-improver#v1.1.0`.
 3. Confirm the install and restart AryaCode if the Plugins page asks.
 
 ### Not from npm
@@ -94,14 +97,14 @@ variable is required.
 
 ```powershell
 npm ci
-npm test        # node --test: 37 tests
+npm test        # node --test: 43 tests
 npm run check
 ```
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md). This branch fixes the 0.3.0-rc.2 load failure (a UTF-8 BOM in
-`cordis.patch.yml`) and declares the 0.3.0-rc.2 Harness range.
+See [CHANGELOG.md](CHANGELOG.md). This release adds bounded current-session context to prompt
+improvement and declares support for AryaCode 0.4.0-rc.2.
 
 ## License
 

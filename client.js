@@ -239,6 +239,7 @@ window.__ModuleLoader__.load({
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({
               text: requestDraft,
+              sessionId: current.sessionId,
               provider: current.route?.provider,
               model: current.route?.model,
               reasoningEffort: current.route?.reasoningEffort,

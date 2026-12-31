@@ -37,6 +37,11 @@ export { Config, DEFAULTS, normalizeSettings } from './config.js'
 /** The Host service this plugin cannot work without. */
 export const inject = ['connection']
 
+const SESSION_CONTEXT_MESSAGE_LIMIT = 8
+const SESSION_CONTEXT_MESSAGE_CHARS = 1500
+const SESSION_CONTEXT_TOTAL_CHARS = 6000
+const SESSION_CONTEXT_CWD_CHARS = 500
+
 /**
  * One JSON answer.
  * @param {object} payload - body to serialize.
@@ -60,6 +65,74 @@ function budgetSignal(parent, timeoutMs) {
   const timeout = AbortSignal.timeout(timeoutMs)
   if (parent === undefined || typeof AbortSignal.any !== 'function') return timeout
   return AbortSignal.any([parent, timeout])
+}
+
+/** Read only textual content blocks from one session message. */
+function messageText(message) {
+  if (message === null || typeof message !== 'object' || !Array.isArray(message.content)) return ''
+  return message.content.map((block) => {
+    if (block !== null && typeof block === 'object' && block.type === 'text' && typeof block.text === 'string') {
+      return block.text
+    }
+    return ''
+  }).join('').trim()
+}
+
+/**
+ * Project a live Session into a small text-only context. Derivation and directory
+ * reads are best-effort: context availability must never break a rewrite.
+ * @param {object} session - a live Harness Session.
+ * @param {(session: object) => unknown} getWorkingDirectory - optional service reader.
+ * @returns {{cwd: string, messages: Array<{role: 'user'|'assistant', text: string}>}}
+ */
+function readSessionContext(session, getWorkingDirectory) {
+  let cwd = ''
+  try {
+    const value = typeof getWorkingDirectory === 'function' ? getWorkingDirectory(session) : undefined
+    if (typeof value === 'string') cwd = value.trim()
+  } catch {
+    // Fall through to the header's original directory.
+  }
+  if (cwd === '' && session.header !== null && typeof session.header === 'object' && typeof session.header.cwd === 'string') {
+    cwd = session.header.cwd.trim()
+  }
+
+  const context = { cwd: cwd.slice(0, SESSION_CONTEXT_CWD_CHARS), messages: [] }
+  if (typeof session.deriveMessages !== 'function') return context
+
+  let messages
+  try {
+    messages = session.deriveMessages()
+  } catch {
+    return context
+  }
+  if (!Array.isArray(messages)) return context
+
+  // Walk backwards so the character budget favors the most recent conversation.
+  let remaining = SESSION_CONTEXT_TOTAL_CHARS
+  for (let index = messages.length - 1; index >= 0 && context.messages.length < SESSION_CONTEXT_MESSAGE_LIMIT && remaining > 0; index -= 1) {
+    const message = messages[index]
+    if (message === null || typeof message !== 'object') continue
+    if (message.role !== 'user' && message.role !== 'assistant') continue
+    const text = messageText(message)
+    if (text === '') continue
+    const clipped = text.slice(0, Math.min(SESSION_CONTEXT_MESSAGE_CHARS, remaining))
+    context.messages.unshift({ role: message.role, text: clipped })
+    remaining -= clipped.length
+  }
+  return context
+}
+
+/** Resolve optional context from the session ID, never from a browser transcript. */
+function contextForRequest(payload, getSession, getWorkingDirectory) {
+  if (typeof payload.sessionId !== 'string' || payload.sessionId.trim() === '') return null
+  try {
+    const session = getSession(payload.sessionId)
+    if (session === null || typeof session !== 'object') return null
+    return readSessionContext(session, getWorkingDirectory)
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -131,13 +204,15 @@ function failure(error, signal) {
  * handler built at mount would otherwise keep the value it read at boot.
  * `settings` is accepted for callers with no volatile config — the tests, and
  * any hand-built handler.
- * @param {{ getLlm: () => unknown, getSelection: () => unknown, settings?: unknown, getSettings?: () => unknown }} options - service readers and settings.
+ * @param {{ getLlm: () => unknown, getSelection: () => unknown, getSession?: (id: string) => unknown, getWorkingDirectory?: (session: object) => unknown, settings?: unknown, getSettings?: () => unknown }} options - service readers and settings.
  * @returns {(request: Request) => Promise<Response>} the handler.
  */
 export function createHandler(options) {
   const readSettings = options.getSettings ?? (() => options.settings)
   const getLlm = options.getLlm
   const getSelection = options.getSelection
+  const getSession = options.getSession ?? (() => undefined)
+  const getWorkingDirectory = options.getWorkingDirectory ?? (() => undefined)
 
   return async function handle(request) {
     if (request.method !== 'POST') {
@@ -204,6 +279,7 @@ export function createHandler(options) {
     }
 
     const signal = budgetSignal(request.signal, settings.timeoutMs)
+    const context = contextForRequest(payload, getSession, getWorkingDirectory)
 
     let prepared
     try {
@@ -221,7 +297,7 @@ export function createHandler(options) {
     try {
       const callOptions = {
         ...prepared.config,
-        messages: [{ role: 'user', content: [{ type: 'text', text: buildUserMessage(rest) }] }],
+        messages: [{ role: 'user', content: [{ type: 'text', text: buildUserMessage(rest, context) }] }],
         system: systemPrompt(settings),
         maxTokens: settings.maxTokens,
         temperature: settings.temperature,
@@ -326,6 +402,16 @@ export function apply(ctx, config) {
       } catch {
         return null
       }
+    },
+    getSession: (id) => {
+      if (typeof ctx.get !== 'function') return undefined
+      const sessions = ctx.get('sessions', false)
+      return typeof sessions?.get === 'function' ? sessions.get(id) : undefined
+    },
+    getWorkingDirectory: (session) => {
+      if (typeof ctx.get !== 'function') return undefined
+      const workingDirectory = ctx.get('workingDirectory', false)
+      return typeof workingDirectory?.get === 'function' ? workingDirectory.get(session) : undefined
     },
   })
 

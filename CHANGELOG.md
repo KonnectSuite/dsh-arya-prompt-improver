@@ -7,6 +7,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-31
+
+### Added
+
+- **Current-session context for prompt improvement.** The composer sends its session ID to the Host, which
+  derives a bounded text-only excerpt of recent user/assistant messages and the current working directory.
+  The rewrite model receives that background as data rather than instructions. Missing sessions retain the
+  previous draft-only behavior, and optional context-read failures do not block the rewrite. The declared DSH
+  range now includes `0.4.0-rc.2`.
+
 ## [1.0.2] — 2026-12-16
 
 ### Fixed

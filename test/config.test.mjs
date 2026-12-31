@@ -168,6 +168,13 @@ test('the browser half asks the Host for models instead of guessing them', () =>
   assert.ok(CLIENT.includes("'api/prompt-improver.models'"), 'client.js does not fetch the model list route')
 })
 
+test('the browser sends the live session id and the Host reads optional context services', () => {
+  assert.ok(CLIENT.includes('sessionId: current.sessionId'), 'client.js does not send the composer session id')
+  assert.ok(HOST.includes("ctx.get('sessions', false)"), 'index.js does not read the optional sessions service')
+  assert.ok(HOST.includes("ctx.get('workingDirectory', false)"), 'index.js does not read the optional working-directory service')
+  assert.ok(MANIFEST.engines.dsh.includes('^0.4.0-rc.2'), 'manifest excludes the running Host release line')
+})
+
 test('every registered route declares how its request body is read', () => {
   // `requestBody` is required on `ConnectionFetchRoute`. A route registered without
   // it is answered 400 by the carrier before the handler runs, so the browser half

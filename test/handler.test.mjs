@@ -60,6 +60,117 @@ test('rewrites the draft and reports the model route it used', async () => {
   assert.equal(llm.calls.prepare[0].config.model, 'test-model')
 })
 
+test('derives recent textual context from the live session', async () => {
+  const llm = fakeLlm(['Improved.'])
+  const session = {
+    header: { cwd: 'C:\\header' },
+    deriveMessages: () => [
+      { role: 'system', content: [{ type: 'text', text: 'system secret' }] },
+      { role: 'user', content: [{ type: 'text', text: 'first request' }] },
+      { role: 'assistant', content: [
+        { type: 'reasoning', text: 'hidden reasoning' },
+        { type: 'text', text: 'first answer' },
+      ] },
+      { role: 'tool', content: [{ type: 'text', text: 'tool output' }] },
+      { role: 'user', content: [{ type: 'text', text: 'latest request' }] },
+    ],
+  }
+  const handler = createHandler({
+    settings: {},
+    getLlm: () => llm,
+    getSelection: () => ({ provider: 'test', model: 'test-model' }),
+    getSession: (id) => {
+      assert.equal(id, 'session-1')
+      return session
+    },
+    getWorkingDirectory: (value) => {
+      assert.equal(value, session)
+      return 'C:\\current'
+    },
+  })
+  const answer = await handler(post({ text: 'make it faster', sessionId: 'session-1' }))
+  assert.equal(answer.status, 200)
+  const sent = llm.calls.stream[0].messages[0].content[0].text
+  assert.ok(sent.includes('<session_context>'))
+  assert.ok(sent.includes('Working directory: C:\\current'))
+  assert.ok(sent.includes('user: first request'))
+  assert.ok(sent.includes('assistant: first answer'))
+  assert.ok(sent.includes('user: latest request'))
+  assert.ok(!sent.includes('system secret'))
+  assert.ok(!sent.includes('hidden reasoning'))
+  assert.ok(!sent.includes('tool output'))
+  assert.ok(sent.endsWith('<draft>\nmake it faster\n</draft>'))
+})
+
+test('keeps the old draft-only request when the session is missing or stale', async () => {
+  for (const getSession of [() => undefined, () => { throw new Error('stale session') }]) {
+    const llm = fakeLlm(['Improved.'])
+    const handler = createHandler({
+      settings: {},
+      getLlm: () => llm,
+      getSelection: () => ({ provider: 'test', model: 'test-model' }),
+      getSession,
+    })
+    const answer = await handler(post({ text: 'hi', sessionId: 'missing' }))
+    assert.equal(answer.status, 200)
+    assert.equal(llm.calls.stream[0].messages[0].content[0].text, '<draft>\nhi\n</draft>')
+  }
+})
+
+test('falls back safely when optional context services fail', async () => {
+  const llm = fakeLlm(['Improved.'])
+  const handler = createHandler({
+    settings: {},
+    getLlm: () => llm,
+    getSelection: () => ({ provider: 'test', model: 'test-model' }),
+    getSession: () => ({ deriveMessages: () => { throw new Error('history unavailable') } }),
+    getWorkingDirectory: () => { throw new Error('directory unavailable') },
+  })
+  const answer = await handler(post({ text: 'hi', sessionId: 'session-1' }))
+  assert.equal(answer.status, 200)
+  assert.equal(llm.calls.stream[0].messages[0].content[0].text, '<draft>\nhi\n</draft>')
+})
+
+test('bounds context to recent messages and a total character budget', async () => {
+  const llm = fakeLlm(['Improved.'])
+  const messages = Array.from({ length: 12 }, (_, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    content: [{ type: 'text', text: `message-${index}` }],
+  }))
+  const handler = createHandler({
+    settings: {},
+    getLlm: () => llm,
+    getSelection: () => ({ provider: 'test', model: 'test-model' }),
+    getSession: () => ({ deriveMessages: () => messages }),
+    getWorkingDirectory: () => '',
+  })
+  const answer = await handler(post({ text: 'hi', sessionId: 'session-1' }))
+  assert.equal(answer.status, 200)
+  const sent = llm.calls.stream[0].messages[0].content[0].text
+  assert.ok(sent.includes('message-11'))
+  assert.ok(sent.includes('message-4'))
+  assert.ok(!sent.includes('message-3'))
+  assert.ok(!sent.includes('message-0'))
+
+  const longLlm = fakeLlm(['Improved.'])
+  const longMessages = Array.from({ length: 10 }, (_, index) => ({
+    role: 'user',
+    content: [{ type: 'text', text: `${index}-${'x'.repeat(2000)}` }],
+  }))
+  const longHandler = createHandler({
+    settings: {},
+    getLlm: () => longLlm,
+    getSelection: () => ({ provider: 'test', model: 'test-model' }),
+    getSession: () => ({ deriveMessages: () => longMessages }),
+  })
+  await longHandler(post({ text: 'hi', sessionId: 'session-1' }))
+  const longSent = longLlm.calls.stream[0].messages[0].content[0].text
+  const contextLines = longSent.split('\n').filter((line) => line.startsWith('user: '))
+  assert.ok(contextLines.length <= 8)
+  const contextChars = contextLines.reduce((total, line) => total + line.slice('user: '.length).length, 0)
+  assert.ok(contextChars <= 6000)
+})
+
 test('keeps a leading slash command and sends only the body to the model', async () => {
   const llm = fakeLlm(['Make the parser faster.'])
   const answer = await handlerWith(llm)(post({ text: '/plan make the parser faster', provider: 'p', model: 'm' }))
